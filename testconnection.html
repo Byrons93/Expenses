@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Supabase Connection Test</title>
+  <!-- Load Supabase library from official CDN -->
+  <script src="https://jsdelivr.net"></script>
+</head>
+<body style="font-family: sans-serif; padding: 40px; background: #f8fafc;">
+
+  <h2>Supabase Connection Diagnostic</h2>
+  <div id="status-box" style="padding: 20px; border-radius: 8px; background: #e2e8f0;">
+    Testing connection...
+  </div>
+
+  <script>
+    // 1. PASTE YOUR CREDENTIALS HERE (NO EXTRA SPACES)
+    const SUPABASE_URL = 'https://ewfjjnlfsdgbevghxulg.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_9dsifpf1l3dTWuXW1ingdA_QprpgtPg';
+
+    const statusBox = document.getElementById('status-box');
+
+    async function runConnectionTest() {
+      // Step A: Verify if the CDN script loaded properly
+      if (typeof window.supabase === 'undefined') {
+        showResult(false, 'CDN Error: The Supabase library did not load. Check your internet connection or corporate firewall.');
+        return;
+      }
+
+      // Step B: Verify URL format
+      if (!SUPABASE_URL.startsWith('https://') || !SUPABASE_URL.includes('.supabase.co')) {
+        showResult(false, 'URL Error: SUPABASE_URL must look like https://supabase.co');
+        return;
+      }
+
+      try {
+        // Step C: Initialize client and test a SELECT query
+        const client = window.supabase.createClient(SUPABASE_URL.trim(), SUPABASE_KEY.trim());
+        const { data, error } = await client.from('expenses').select('*').limit(1);
+
+        if (error) {
+          showResult(false, `Supabase Error (${error.code || 'API'}): ${error.message}`);
+        } else {
+          showResult(true, `Success! Connected to Supabase. Records found: ${data.length}`);
+        }
+      } catch (networkErr) {
+        showResult(false, `Network/Firewall Error: ${networkErr.message}`);
+      }
+    }
+
+    function showResult(isSuccess, message) {
+      statusBox.style.background = isSuccess ? '#dcfce7' : '#fee2e2';
+      statusBox.style.color = isSuccess ? '#166534' : '#991b1b';
+      statusBox.style.border = isSuccess ? '1px solid #86efac' : '1px solid #fca5a5';
+      statusBox.innerHTML = `<strong>${isSuccess ? 'CONNECTED' : 'FAILED'}:</strong> ${message}`;
+    }
+
+    runConnectionTest();
+  </script>
+</body>
+</html>

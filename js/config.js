@@ -1,7 +1,7 @@
 (function () {
   window.AppConfig = {
     // 1. REPLACE WITH YOUR SUPABASE PROJECT CREDENTIALS
-    SUPABASE_URL: 'https://ewfjjnlfsdgbevghxulg.supabase.co/rest/v1/',
+    SUPABASE_URL: 'https://ewfjjnlfsdgbevghxulg.supabase.co',
     SUPABASE_ANON_KEY: 'sb_publishable_9dsifpf1l3dTWuXW1ingdA_QprpgtPg',
 
     // Default Expense Categories

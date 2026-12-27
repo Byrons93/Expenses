@@ -529,6 +529,57 @@ function App() {
     setUsers(restoredUsers);
     setAuditLogs(nextLogs);
   };
+    const handleFactoryReset = async () => {
+    if (!currentUser || currentUser.role !== 'admin') return;
+
+    const currentMonthKey = window.AppConfig.getCurrentMonthKey();
+    const freshBudgetsMap = {};
+    DEFAULT_CATEGORIES.forEach((c) => { freshBudgetsMap[c.name] = c.budget; });
+    const freshMonthlyBudgets = { [currentMonthKey]: freshBudgetsMap };
+
+    // Keep current admin's PIN if customized, reset other accounts to defaults
+    const freshUsers = DEFAULT_USERS.map((defUser) =>
+      defUser.id === currentUser.id
+        ? { ...defUser, pin: currentUser.pin, failedAttempts: 0, isLocked: false }
+        : { ...defUser, failedAttempts: 0, isLocked: false }
+    );
+
+    const resetAuditLog = [
+      {
+        id: Date.now(),
+        expenseId: null,
+        action: 'DATABASE_FACTORY_RESET',
+        userName: currentUser.name,
+        userRole: currentUser.role,
+        timestamp: new Date().toLocaleString(),
+        changes: ['Wiped all expenses, incomes, custom categories, recurring templates, and historical budgets to clean defaults'],
+        reason: 'Factory reset executed by Administrator'
+      }
+    ];
+
+    await storageService.restoreFullSnapshot({
+      expenses: [],
+      incomes: [],
+      categories: DEFAULT_CATEGORIES,
+      incomeSources: DEFAULT_INCOME_SOURCES,
+      monthlyBudgets: freshMonthlyBudgets,
+      users: freshUsers,
+      recurringTemplates: [],
+      auditLogs: resetAuditLog
+    });
+
+    setExpenses([]);
+    setIncomes([]);
+    setCategories(DEFAULT_CATEGORIES);
+    setIncomeSources(DEFAULT_INCOME_SOURCES);
+    setMonthlyBudgets(freshMonthlyBudgets);
+    setRecurringTemplates([]);
+    setUsers(freshUsers);
+    setAuditLogs(resetAuditLog);
+    setActiveCycle(currentMonthKey);
+    setActiveView('dashboard');
+  };
+
   const handleStartNewCycle = async (targetMonthKey, newBudgetsMap, autoImportRecurring) => {
     const nextBudgets = { ...monthlyBudgets, [targetMonthKey]: newBudgetsMap };
     setMonthlyBudgets(nextBudgets);
@@ -896,7 +947,22 @@ function App() {
 
     editingExpense ? e(EditExpenseModal, { expense: editingExpense, categories, onSave: handleSaveEditedExpense, onClose: () => setEditingExpense(null) }) : null,
     isAuditModalOpen ? e(AuditLogModal, { auditLogs: visibleLogs, onClose: () => { setIsAuditModalOpen(false); setSelectedExpenseHistoryId(null); } }) : null,
-    isBackupModalOpen ? e(BackupModal, { currentUser, expenses, incomes, monthlyBudgets, categories, incomeSources, users, recurringTemplates, auditLogs, onRestoreBackup: handleRestoreBackup, onSeedDemoData: handleSeedDemoData, onClose: () => setIsBackupModalOpen(false) }) : null,
+    isBackupModalOpen ? e(BackupModal, {
+      currentUser,
+      expenses,
+      incomes,
+      monthlyBudgets,
+      categories,
+      incomeSources,
+      users,
+      recurringTemplates,
+      auditLogs,
+      onRestoreBackup: handleRestoreBackup,
+      onSeedDemoData: handleSeedDemoData,
+      onFactoryReset: handleFactoryReset,
+      onClose: () => setIsBackupModalOpen(false)
+    }) : null,
+
     isChangePinOpen ? e(ChangePinModal, { currentUser, users, onUpdateUserPin: handleUpdateUserPin, onClose: () => setIsChangePinOpen(false) }) : null,
     isManageUsersOpen && currentUser.role === 'admin' ? e(ManageUsersModal, { currentUser, users, onCreateUser: handleCreateUser, onToggleUserDeletePerm: handleToggleUserDeletePerm, onUnlockUser: handleUnlockUser, onDeleteUser: handleDeleteUser, onClose: () => setIsManageUsersOpen(false) }) : null,
     isNewCycleOpen ? e(NewCycleModal, { activeCycle, availableCycles, categories, currentCycleBudgets, recurringTemplates, onStartNewCycle: handleStartNewCycle, onClose: () => setIsNewCycleOpen(false) }) : null,

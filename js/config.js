@@ -79,6 +79,24 @@
       }
       return cleaned;
     },
+        // Sanitize numeric decimal input (allows digits and up to 2 decimal places)
+    sanitizeDecimalInput(rawValue) {
+      let cleaned = String(rawValue).replace(/,/g, '.').replace(/[^0-9.]/g, '');
+      const parts = cleaned.split('.');
+      if (parts.length > 2) {
+        cleaned = parts[0] + '.' + parts.slice(1).join('');
+      }
+      if (parts.length === 2 && parts[1].length > 2) {
+        cleaned = parts[0] + '.' + parts[1].slice(0, 2);
+      }
+      return cleaned;
+    },
+
+    // Validate positive monetary amount (> 0 and finite)
+    isValidPositiveAmount(val) {
+      const num = parseFloat(val);
+      return !isNaN(num) && isFinite(num) && num > 0;
+    },
 
     // Helper: Get current YYYY-MM key
     getCurrentMonthKey() {

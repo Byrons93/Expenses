@@ -1,0 +1,2353 @@
+diff --git a/index.html b/index.html
+index 02d1b20..e25c138 100644
+--- a/index.html
++++ b/index.html
+@@ -40,7 +40,18 @@
+   <script src="js/components/RecurringModal.js"></script>
+   <script src="js/components/BackupModal.js"></script>
+ 
+-  <!-- 4. Main Application Entry Point -->
++  <!-- 4. Workspace state and feature hooks -->
++  <script src="js/hooks/useWorkspace.js"></script>
++  <script src="js/hooks/useReports.js"></script>
++  <script src="js/hooks/useAuth.js"></script>
++  <script src="js/hooks/useIncomes.js"></script>
++  <script src="js/hooks/useRecurring.js"></script>
++  <script src="js/hooks/useBackup.js"></script>
++  <script src="js/hooks/useBudgets.js"></script>
++  <script src="js/hooks/useUsers.js"></script>
++  <script src="js/hooks/useExpenses.js"></script>
++
++  <!-- 5. Main Application Entry Point -->
+   <script src="js/app.js"></script>
+ </body>
+ </html>
+diff --git a/js/app.js b/js/app.js
+index 3a9a820..1972be9 100644
+--- a/js/app.js
++++ b/js/app.js
+@@ -1,12 +1,4 @@
+-const { useState, useEffect, useMemo, createElement: e } = React;
+-const {
+-  DEFAULT_CATEGORIES,
+-  DEFAULT_INCOME_SOURCES,
+-  EXTRA_COLORS,
+-  USERS: DEFAULT_USERS,
+-  formatMonthLabel
+-} = window.AppConfig;
+-const { storageService } = window.AppServices;
++const { createElement: e } = React;
+ const {
+   LoginModal,
+   Sidebar,
+@@ -29,834 +21,119 @@ const {
+   RecurringModal,
+   BackupModal
+ } = window.AppComponents;
++const {
++  useWorkspace,
++  useReports,
++  useAuth,
++  useIncomes,
++  useRecurring,
++  useBackup,
++  useBudgets,
++  useUsers,
++  useExpenses
++} = window.AppHooks;
+ 
+ function App() {
+-  const [isLoadingData, setIsLoadingData] = useState(true);
+-  const [theme, setTheme] = useState(() => storageService.getTheme());
+-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+-  const [activeView, setActiveView] = useState('dashboard');
+-
+-  const [users, setUsers] = useState(DEFAULT_USERS);
+-  const [currentUser, setCurrentUser] = useState(() => storageService.getActiveSession());
+-  const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
+-  const [incomeSources, setIncomeSources] = useState(DEFAULT_INCOME_SOURCES);
+-  const [activeCycle, setActiveCycle] = useState(() => storageService.getActiveCycle());
+-  const [monthlyBudgets, setMonthlyBudgets] = useState({});
+-  const [expenses, setExpenses] = useState([]);
+-  const [incomes, setIncomes] = useState([]);
+-  const [recurringTemplates, setRecurringTemplates] = useState([]);
+-  const [auditLogs, setAuditLogs] = useState([]);
+-
+-  const [editingExpense, setEditingExpense] = useState(null);
+-  const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
+-  const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
+-  const [isChangePinOpen, setIsChangePinOpen] = useState(false);
+-  const [isManageUsersOpen, setIsManageUsersOpen] = useState(false);
+-  const [isNewCycleOpen, setIsNewCycleOpen] = useState(false);
+-  const [isRecurringOpen, setIsRecurringOpen] = useState(false);
+-  const [selectedExpenseHistoryId, setSelectedExpenseHistoryId] = useState(null);
+-  useEffect(() => {
+-    let isMounted = true;
+-    storageService.loadAllInitialData().then((data) => {
+-      if (!isMounted) return;
+-      setUsers(data.users);
+-      setCategories(data.categories);
+-      setIncomeSources(data.incomeSources || DEFAULT_INCOME_SOURCES);
+-      setMonthlyBudgets(data.monthlyBudgets);
+-      setExpenses(data.expenses);
+-      setIncomes(data.incomes || []);
+-      setRecurringTemplates(data.recurringTemplates || []);
+-      setAuditLogs(data.auditLogs);
+-      setIsLoadingData(false);
+-    });
+-    return () => { isMounted = false; };
+-  }, []);
+-
+-  useEffect(() => {
+-    document.documentElement.setAttribute('data-theme', theme);
+-    storageService.saveTheme(theme);
+-  }, [theme]);
+-
+-  useEffect(() => {
+-    storageService.saveActiveCycle(activeCycle);
+-  }, [activeCycle]);
+-
+-  const availableCycles = useMemo(() => {
+-    const cycleSet = new Set([activeCycle, ...Object.keys(monthlyBudgets)]);
+-    expenses.forEach((exp) => {
+-      if (exp.date && exp.date.length >= 7) cycleSet.add(exp.date.slice(0, 7));
+-    });
+-    incomes.forEach((inc) => {
+-      if (inc.date && inc.date.length >= 7) cycleSet.add(inc.date.slice(0, 7));
+-    });
+-    return Array.from(cycleSet).sort((a, b) => b.localeCompare(a));
+-  }, [activeCycle, monthlyBudgets, expenses, incomes]);
+-
+-  const currentCycleBudgets = useMemo(() => {
+-    const storedForCycle = monthlyBudgets[activeCycle] || {};
+-    const resolved = {};
+-    categories.forEach((catObj) => {
+-      resolved[catObj.name] =
+-        storedForCycle[catObj.name] !== undefined ? storedForCycle[catObj.name] : catObj.budget;
+-    });
+-    return resolved;
+-  }, [monthlyBudgets, activeCycle, categories]);
+-
+-  const cycleExpenses = useMemo(
+-    () => expenses.filter((exp) => exp.date && exp.date.startsWith(activeCycle)),
+-    [expenses, activeCycle]
+-  );
+-
+-  const cycleIncomes = useMemo(
+-    () => incomes.filter((inc) => inc.date && inc.date.startsWith(activeCycle)),
+-    [incomes, activeCycle]
+-  );
+-
+-  const lockedUsersCount = useMemo(() => users.filter((u) => u.isLocked).length, [users]);
+-  const activeRecurringCount = useMemo(() => recurringTemplates.filter((t) => t.isActive).length, [recurringTemplates]);
+-  const handleToggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+-
+-  const handleFailedLoginAttempt = async (targetUserId) => {
+-    let outcome = { locked: false, remaining: 3 };
+-    let lockedAccount = null;
+-
+-    const updatedUsers = users.map((u) => {
+-      if (u.id === targetUserId) {
+-        const nextAttempts = (u.failedAttempts || 0) + 1;
+-        const shouldLock = nextAttempts >= 3;
+-        outcome = { locked: shouldLock, remaining: Math.max(0, 3 - nextAttempts) };
+-        if (shouldLock && !u.isLocked) lockedAccount = u;
+-        return { ...u, failedAttempts: nextAttempts, isLocked: shouldLock };
+-      }
+-      return u;
+-    });
+-
+-    setUsers(updatedUsers);
+-    await storageService.saveUsers(updatedUsers);
+-
+-    if (lockedAccount) {
+-      const lockLog = {
+-        id: Date.now(),
+-        expenseId: null,
+-        action: 'ACCOUNT_LOCKED',
+-        userName: lockedAccount.name,
+-        userRole: lockedAccount.role,
+-        timestamp: new Date().toLocaleString(),
+-        changes: [`Account "${lockedAccount.name}" (@${lockedAccount.username}) locked after 3 failed PIN attempts`],
+-        reason: 'Security lockout policy'
+-      };
+-      const updatedLogs = [lockLog, ...auditLogs];
+-      setAuditLogs(updatedLogs);
+-      await storageService.saveAuditLogs(updatedLogs);
+-    }
+-    return outcome;
+-  };
+-
+-  const handleLogin = async (user) => {
+-    if (user.isLocked) return;
+-    const cleanUser = { ...user, failedAttempts: 0, isLocked: false };
+-    const updatedUsers = users.map((u) => (u.id === user.id ? cleanUser : u));
+-    setUsers(updatedUsers);
+-    await storageService.saveUsers(updatedUsers);
+-    setCurrentUser(cleanUser);
+-    setActiveView('dashboard');
+-    storageService.saveActiveSession(cleanUser);
+-  };
+-
+-  const handleLogout = () => {
+-    setCurrentUser(null);
+-    setIsMobileMenuOpen(false);
+-    storageService.clearActiveSession();
+-  };
+-  const handleAddIncomeSource = async (newSourceName) => {
+-    if (!currentUser || !currentUser.permissions.canEditBudgets) return;
+-    const nextSources = [...incomeSources, newSourceName];
+-    setIncomeSources(nextSources);
+-    await storageService.saveIncomeSources(nextSources);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'INCOME_TYPE_ADDED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Added income type "${newSourceName}"`],
+-      reason: 'Income types configuration'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-  };
+-
+-  const handleRenameIncomeSource = async (oldName, newName) => {
+-    if (!currentUser || !currentUser.permissions.canEditBudgets) return;
+-    const nextSources = incomeSources.map((s) => (s === oldName ? newName : s));
+-    const nextIncomes = incomes.map((inc) =>
+-      inc.source === oldName ? { ...inc, source: newName } : inc
+-    );
+-
+-    setIncomeSources(nextSources);
+-    setIncomes(nextIncomes);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'INCOME_TYPE_RENAMED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Renamed income type "${oldName}" -> "${newName}"`],
+-      reason: 'Income types configuration'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-
+-    await Promise.all([
+-      storageService.saveIncomeSources(nextSources),
+-      storageService.saveIncomes(nextIncomes),
+-      storageService.saveAuditLogs(nextLogs)
+-    ]);
+-  };
+-
+-  const handleDeleteIncomeSource = async (sourceName) => {
+-    if (!currentUser || !currentUser.permissions.canEditBudgets || incomeSources.length <= 1) return;
+-    const nextSources = incomeSources.filter((s) => s !== sourceName);
+-    setIncomeSources(nextSources);
+-    await storageService.saveIncomeSources(nextSources);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'INCOME_TYPE_REMOVED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Removed income type "${sourceName}"`],
+-      reason: 'Income types configuration'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-  };
+-
+-  const handleAddIncome = async (newIncome) => {
+-    const nextIncomes = [newIncome, ...incomes];
+-    setIncomes(nextIncomes);
+-    await storageService.saveIncomes(nextIncomes);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'INCOME_ADDED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Recorded income "${newIncome.description}" (+$${newIncome.amount.toFixed(2)} - ${newIncome.source})`],
+-      reason: 'Cash inflow recorded'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-
+-    if (newIncome.date && newIncome.date.length >= 7) {
+-      const incMonth = newIncome.date.slice(0, 7);
+-      if (incMonth !== activeCycle) setActiveCycle(incMonth);
+-    }
+-  };
+-
+-  const handleDeleteIncome = async (incomeToDelete) => {
+-    if (!currentUser || !currentUser.permissions.canDelete) {
+-      alert('Access Denied: You do not have permission to delete records.');
+-      return;
+-    }
+-
+-    const nextIncomes = incomes.filter((item) => item.id !== incomeToDelete.id);
+-    setIncomes(nextIncomes);
+-    await storageService.saveIncomes(nextIncomes);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'INCOME_DELETED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Removed income "${incomeToDelete.description}" ($${incomeToDelete.amount.toFixed(2)} - ${incomeToDelete.source})`],
+-      reason: `Deleted by ${currentUser.name}`
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-  };
+-  const handleAddRecurringTemplate = async (newTemplate) => {
+-    const nextTemplates = [...recurringTemplates, newTemplate];
+-    setRecurringTemplates(nextTemplates);
+-    await storageService.saveRecurringTemplates(nextTemplates);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'RECURRING_ADDED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Added recurring template "${newTemplate.description}" ($${newTemplate.amount.toFixed(2)} - ${newTemplate.category}, Day ${newTemplate.dayOfMonth})`],
+-      reason: 'Recurring expense configuration'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-  };
+-
+-  const handleToggleRecurringActive = async (templateId) => {
+-    const nextTemplates = recurringTemplates.map((t) =>
+-      t.id === templateId ? { ...t, isActive: !t.isActive } : t
+-    );
+-    setRecurringTemplates(nextTemplates);
+-    await storageService.saveRecurringTemplates(nextTemplates);
+-  };
+-
+-  const handleDeleteRecurringTemplate = async (templateId) => {
+-    const target = recurringTemplates.find((t) => t.id === templateId);
+-    if (!target) return;
+-    const nextTemplates = recurringTemplates.filter((t) => t.id !== templateId);
+-    setRecurringTemplates(nextTemplates);
+-    await storageService.saveRecurringTemplates(nextTemplates);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'RECURRING_REMOVED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Removed recurring template "${target.description}"`],
+-      reason: 'Recurring expense configuration'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-  };
+-
+-  const buildRecurringExpensesForCycle = (targetMonthKey, existingExpensesList) => {
+-    const activeTpls = recurringTemplates.filter((t) => t.isActive);
+-    const createdItems = [];
+-    activeTpls.forEach((tpl, idx) => {
+-      const alreadyExists = existingExpensesList.some(
+-        (exp) => exp.date && exp.date.startsWith(targetMonthKey) && exp.recurringId === tpl.id
+-      );
+-      if (!alreadyExists) {
+-        const paddedDay = String(tpl.dayOfMonth).padStart(2, '0');
+-        createdItems.push({
+-          id: Date.now() + idx + Math.floor(Math.random() * 1000),
+-          recurringId: tpl.id,
+-          description: tpl.description,
+-          amount: tpl.amount,
+-          category: tpl.category,
+-          date: `${targetMonthKey}-${paddedDay}`,
+-          createdBy: `${currentUser.name} (Recurring)`
+-        });
+-      }
+-    });
+-    return createdItems;
+-  };
+-
+-  const handleApplyRecurringToCycle = (targetMonthKey) => {
+-    const newItems = buildRecurringExpensesForCycle(targetMonthKey, expenses);
+-    if (newItems.length === 0) return 0;
+-
+-    const nextExpenses = [...newItems, ...expenses];
+-    setExpenses(nextExpenses);
+-    storageService.saveExpenses(nextExpenses);
+-
+-    const totalImported = newItems.reduce((sum, item) => sum + item.amount, 0);
+-    const auditEntry = {
+-      id: Date.now() + 999,
+-      expenseId: null,
+-      action: 'RECURRING_APPLIED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Imported ${newItems.length} recurring expense(s) totaling $${totalImported.toFixed(2)} into ${formatMonthLabel(targetMonthKey)}`],
+-      reason: 'Recurring batch import'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    storageService.saveAuditLogs(nextLogs);
+-    return newItems.length;
+-  };
+-  const handleSeedDemoData = async () => {
+-    if (!currentUser || currentUser.role !== 'admin') return 0;
+-
+-    const sampleCatalog = [
+-      { desc: 'Weekly Groceries', min: 65, max: 130, cat: 'Food' },
+-      { desc: 'Lunch & Coffee', min: 15, max: 40, cat: 'Food' },
+-      { desc: 'Gas & Commute', min: 30, max: 65, cat: 'Transport' },
+-      { desc: 'City Transit Pass', min: 25, max: 45, cat: 'Transport' },
+-      { desc: 'Electricity & Water Bill', min: 70, max: 120, cat: 'Utilities' },
+-      { desc: 'Fiber Internet', min: 50, max: 65, cat: 'Utilities' },
+-      { desc: 'Cinema & Dining Out', min: 35, max: 85, cat: 'Entertainment' },
+-      { desc: 'Streaming & Books', min: 15, max: 35, cat: 'Entertainment' }
+-    ];
+-
+-    const availableCatNames = categories.map((c) => c.name);
+-    const fallbackCat = availableCatNames[0] || 'Food';
+-    const baseDate = new Date();
+-    const generatedExpenses = [];
+-    const generatedIncomes = [];
+-    const nextMonthlyBudgets = { ...monthlyBudgets };
+-
+-    for (let offset = 0; offset < 6; offset++) {
+-      const d = new Date(baseDate.getFullYear(), baseDate.getMonth() - offset, 1);
+-      const year = d.getFullYear();
+-      const month = String(d.getMonth() + 1).padStart(2, '0');
+-      const cycleKey = `${year}-${month}`;
+-
+-      if (!nextMonthlyBudgets[cycleKey]) {
+-        const defaultMap = {};
+-        categories.forEach((c) => { defaultMap[c.name] = c.budget; });
+-        nextMonthlyBudgets[cycleKey] = defaultMap;
+-      }
+-
+-      generatedIncomes.push({
+-        id: 'inc_demo_' + offset + '_' + Date.now(),
+-        source: incomeSources[0] || 'Salary',
+-        description: 'Monthly Net Salary',
+-        amount: 1450.00,
+-        date: `${cycleKey}-01`,
+-        createdBy: `${currentUser.name} (Sample)`
+-      });
+-
+-      sampleCatalog.forEach((item, idx) => {
+-        const targetCategory = availableCatNames.includes(item.cat) ? item.cat : fallbackCat;
+-        const rawVal = item.min + Math.random() * (item.max - item.min);
+-        const roundedAmount = Math.round(rawVal * 100) / 100;
+-        const day = String(Math.min(28, 3 + idx * 3)).padStart(2, '0');
+-
+-        generatedExpenses.push({
+-          id: Date.now() + offset * 1000 + idx,
+-          description: item.desc,
+-          amount: roundedAmount,
+-          category: targetCategory,
+-          date: `${cycleKey}-${day}`,
+-          createdBy: `${currentUser.name} (Sample)`
+-        });
+-      });
+-    }
+-
+-    const nextExpenses = [...generatedExpenses, ...expenses];
+-    const nextIncomes = [...generatedIncomes, ...incomes];
+-    const auditEntry = {
+-      id: Date.now() + 99999,
+-      expenseId: null,
+-      action: 'DEMO_DATA_SEEDED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Generated ${generatedExpenses.length} sample expenses and ${generatedIncomes.length} salary entries across 6 months`],
+-      reason: 'Sample dataset generated by Administrator'
+-    };
+-
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setExpenses(nextExpenses);
+-    setIncomes(nextIncomes);
+-    setMonthlyBudgets(nextMonthlyBudgets);
+-    setAuditLogs(nextLogs);
+-
+-    await Promise.all([
+-      storageService.saveExpenses(nextExpenses),
+-      storageService.saveIncomes(nextIncomes),
+-      storageService.saveMonthlyBudgets(nextMonthlyBudgets),
+-      storageService.saveAuditLogs(nextLogs)
+-    ]);
+-    return generatedExpenses.length;
+-  };
+-
+-  const handleRestoreBackup = async (backupData, sourceFileName) => {
+-    if (!currentUser || currentUser.role !== 'admin') return;
+-
+-    const restoredExpenses = Array.isArray(backupData.expenses) ? backupData.expenses : [];
+-    const restoredIncomes = Array.isArray(backupData.incomes) ? backupData.incomes : [];
+-    const restoredCategories = Array.isArray(backupData.categories) && backupData.categories.length > 0
+-      ? backupData.categories
+-      : DEFAULT_CATEGORIES;
+-    const restoredIncomeSources = Array.isArray(backupData.incomeSources) && backupData.incomeSources.length > 0
+-      ? backupData.incomeSources
+-      : DEFAULT_INCOME_SOURCES;
+-    const restoredMonthlyBudgets = backupData.monthlyBudgets || {};
+-    const restoredRecurring = Array.isArray(backupData.recurringTemplates)
+-      ? backupData.recurringTemplates
+-      : [];
+-    const restoredUsers = Array.isArray(backupData.users) && backupData.users.length > 0
+-      ? backupData.users.map((u) => ({
+-          ...u,
+-          failedAttempts: u.failedAttempts || 0,
+-          isLocked: Boolean(u.isLocked)
+-        }))
+-      : users;
+-    const priorLogs = Array.isArray(backupData.auditLogs) ? backupData.auditLogs : [];
+-
+-    const restoreLog = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'BACKUP_RESTORED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Restored data from "${sourceFileName}" (${restoredExpenses.length} expenses, ${restoredIncomes.length} incomes)`],
+-      reason: 'Full JSON backup restoration by Administrator'
+-    };
+-
+-    const nextLogs = [restoreLog, ...priorLogs];
+-    await storageService.restoreFullSnapshot({
+-      expenses: restoredExpenses,
+-      incomes: restoredIncomes,
+-      categories: restoredCategories,
+-      incomeSources: restoredIncomeSources,
+-      monthlyBudgets: restoredMonthlyBudgets,
+-      users: restoredUsers,
+-      recurringTemplates: restoredRecurring,
+-      auditLogs: nextLogs
+-    });
+-
+-    setExpenses(restoredExpenses);
+-    setIncomes(restoredIncomes);
+-    setCategories(restoredCategories);
+-    setIncomeSources(restoredIncomeSources);
+-    setMonthlyBudgets(restoredMonthlyBudgets);
+-    setRecurringTemplates(restoredRecurring);
+-    setUsers(restoredUsers);
+-    setAuditLogs(nextLogs);
+-  };
+-    const handleFactoryReset = async () => {
+-    if (!currentUser || currentUser.role !== 'admin') return;
+-
+-    const currentMonthKey = window.AppConfig.getCurrentMonthKey();
+-    const freshBudgetsMap = {};
+-    DEFAULT_CATEGORIES.forEach((c) => { freshBudgetsMap[c.name] = c.budget; });
+-    const freshMonthlyBudgets = { [currentMonthKey]: freshBudgetsMap };
+-
+-    // Keep current admin's PIN if customized, reset other accounts to defaults
+-    const freshUsers = DEFAULT_USERS.map((defUser) =>
+-      defUser.id === currentUser.id
+-        ? { ...defUser, pin: currentUser.pin, failedAttempts: 0, isLocked: false }
+-        : { ...defUser, failedAttempts: 0, isLocked: false }
+-    );
+-
+-    const resetAuditLog = [
+-      {
+-        id: Date.now(),
+-        expenseId: null,
+-        action: 'DATABASE_FACTORY_RESET',
+-        userName: currentUser.name,
+-        userRole: currentUser.role,
+-        timestamp: new Date().toLocaleString(),
+-        changes: ['Wiped all expenses, incomes, custom categories, recurring templates, and historical budgets to clean defaults'],
+-        reason: 'Factory reset executed by Administrator'
+-      }
+-    ];
+-
+-    await storageService.restoreFullSnapshot({
+-      expenses: [],
+-      incomes: [],
+-      categories: DEFAULT_CATEGORIES,
+-      incomeSources: DEFAULT_INCOME_SOURCES,
+-      monthlyBudgets: freshMonthlyBudgets,
+-      users: freshUsers,
+-      recurringTemplates: [],
+-      auditLogs: resetAuditLog
+-    });
+-
+-    setExpenses([]);
+-    setIncomes([]);
+-    setCategories(DEFAULT_CATEGORIES);
+-    setIncomeSources(DEFAULT_INCOME_SOURCES);
+-    setMonthlyBudgets(freshMonthlyBudgets);
+-    setRecurringTemplates([]);
+-    setUsers(freshUsers);
+-    setAuditLogs(resetAuditLog);
+-    setActiveCycle(currentMonthKey);
+-    setActiveView('dashboard');
+-  };
+-
+-  const handleStartNewCycle = async (targetMonthKey, newBudgetsMap, autoImportRecurring) => {
+-    const nextBudgets = { ...monthlyBudgets, [targetMonthKey]: newBudgetsMap };
+-    setMonthlyBudgets(nextBudgets);
+-    await storageService.saveMonthlyBudgets(nextBudgets);
+-
+-    let importedItems = [];
+-    if (autoImportRecurring) {
+-      importedItems = buildRecurringExpensesForCycle(targetMonthKey, expenses);
+-      if (importedItems.length > 0) {
+-        const nextExpenses = [...importedItems, ...expenses];
+-        setExpenses(nextExpenses);
+-        await storageService.saveExpenses(nextExpenses);
+-      }
+-    }
+-
+-    setActiveCycle(targetMonthKey);
+-    setActiveView('dashboard');
+-    setIsNewCycleOpen(false);
+-
+-    const totalNewBudget = Object.values(newBudgetsMap).reduce((s, v) => s + v, 0);
+-    const changeDetails = [`Initialized monthly cycle "${formatMonthLabel(targetMonthKey)}" with total budget $${totalNewBudget.toFixed(2)}`];
+-    if (importedItems.length > 0) changeDetails.push(`Auto-imported ${importedItems.length} recurring expense(s)`);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'NEW_CYCLE',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: changeDetails,
+-      reason: 'Monthly cycle setup'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-  };
+-
+-  const handleAddCategory = async (categoryName, defaultBudget) => {
+-    if (!currentUser || !currentUser.permissions.canEditBudgets) return;
+-    const assignedColor = EXTRA_COLORS[categories.length % EXTRA_COLORS.length];
+-    const nextCategories = [...categories, { name: categoryName, budget: defaultBudget, color: assignedColor }];
+-    const nextBudgets = {
+-      ...monthlyBudgets,
+-      [activeCycle]: { ...(monthlyBudgets[activeCycle] || currentCycleBudgets), [categoryName]: defaultBudget }
+-    };
+-
+-    setCategories(nextCategories);
+-    setMonthlyBudgets(nextBudgets);
+-    await Promise.all([
+-      storageService.saveCategories(nextCategories),
+-      storageService.saveMonthlyBudgets(nextBudgets)
+-    ]);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'CATEGORY_ADDED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Added category "${categoryName}" with default budget $${defaultBudget.toFixed(2)}`],
+-      reason: 'Category configuration'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-  };
+-
+-  const handleDeleteCategory = async (categoryName) => {
+-    if (!currentUser || !currentUser.permissions.canEditBudgets || categories.length <= 1) return;
+-    const nextCategories = categories.filter((c) => c.name !== categoryName);
+-    setCategories(nextCategories);
+-    await storageService.saveCategories(nextCategories);
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'CATEGORY_REMOVED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Removed category "${categoryName}" from active list`],
+-      reason: 'Category configuration'
+-    };
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-  };
+-
+-  const handleUpdateBudget = async (categoryName, newValue) => {
+-    if (!currentUser.permissions.canEditBudgets) return;
+-    const nextBudgets = {
+-      ...monthlyBudgets,
+-      [activeCycle]: { ...(monthlyBudgets[activeCycle] || currentCycleBudgets), [categoryName]: Math.max(0, Number(newValue)) }
+-    };
+-    setMonthlyBudgets(nextBudgets);
+-    await storageService.saveMonthlyBudgets(nextBudgets);
+-  };
+-
+-  const handleUnlockUser = async (targetUserId) => {
+-    if (!currentUser || currentUser.role !== 'admin') return;
+-    const target = users.find((u) => u.id === targetUserId);
+-    if (!target) return;
+-
+-    const updatedUsers = users.map((u) =>
+-      u.id === targetUserId ? { ...u, failedAttempts: 0, isLocked: false } : u
+-    );
+-    setUsers(updatedUsers);
+-    await storageService.saveUsers(updatedUsers);
+-
+-    const unlockLog = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'ACCOUNT_UNLOCKED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Unlocked account "${target.name}" (@${target.username}) and reset failed attempts`],
+-      reason: 'Account unlocked by Administrator'
+-    };
+-    const nextLogs = [unlockLog, ...auditLogs];
+-    setAuditLogs(nextLogs);
+-    await storageService.saveAuditLogs(nextLogs);
+-  };
+-
+-  const handleCreateUser = async (newUser) => {
+-    if (!currentUser || currentUser.role !== 'admin') return;
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'USER_CREATED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Created account "${newUser.name}" (@${newUser.username}) | Role: ${newUser.role.toUpperCase()} | Can Delete: ${newUser.permissions.canDelete ? 'YES' : 'NO'}`],
+-      reason: 'User provisioning by Administrator'
+-    };
+-    const nextUsers = [...users, newUser];
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setUsers(nextUsers);
+-    setAuditLogs(nextLogs);
+-    await Promise.all([storageService.saveUsers(nextUsers), storageService.saveAuditLogs(nextLogs)]);
+-  };
+-
+-  const handleToggleUserDeletePerm = async (targetUserId) => {
+-    if (!currentUser || currentUser.role !== 'admin') return;
+-    let toggledUser = null;
+-    const updatedUsers = users.map((u) => {
+-      if (u.id === targetUserId && u.role !== 'admin') {
+-        toggledUser = { ...u, permissions: { ...u.permissions, canDelete: !u.permissions.canDelete } };
+-        return toggledUser;
+-      }
+-      return u;
+-    });
+-
+-    if (toggledUser) {
+-      const auditEntry = {
+-        id: Date.now(),
+-        expenseId: null,
+-        action: 'PERMISSION_CHANGED',
+-        userName: currentUser.name,
+-        userRole: currentUser.role,
+-        timestamp: new Date().toLocaleString(),
+-        changes: [`Updated "${toggledUser.name}" (@${toggledUser.username}): Can Delete Expenses = ${toggledUser.permissions.canDelete ? 'ENABLED' : 'DISABLED'}`],
+-        reason: 'Permission updated by Administrator'
+-      };
+-      const nextLogs = [auditEntry, ...auditLogs];
+-      setUsers(updatedUsers);
+-      setAuditLogs(nextLogs);
+-      await Promise.all([storageService.saveUsers(updatedUsers), storageService.saveAuditLogs(nextLogs)]);
+-    }
+-  };
+-
+-  const handleDeleteUser = async (targetUserId) => {
+-    if (!currentUser || currentUser.role !== 'admin' || targetUserId === currentUser.id || targetUserId === 'u1') return;
+-    const target = users.find((u) => u.id === targetUserId);
+-    if (!target) return;
+-
+-    const auditEntry = {
+-      id: Date.now(),
+-      expenseId: null,
+-      action: 'USER_REMOVED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Removed user account "${target.name}" (@${target.username})`],
+-      reason: 'User removed by Administrator'
+-    };
+-    const nextUsers = users.filter((u) => u.id !== targetUserId);
+-    const nextLogs = [auditEntry, ...auditLogs];
+-    setUsers(nextUsers);
+-    setAuditLogs(nextLogs);
+-    await Promise.all([storageService.saveUsers(nextUsers), storageService.saveAuditLogs(nextLogs)]);
+-  };
+-
+-  const handleUpdateUserPin = async (targetUserId, newPin) => {
+-    const updatedUsers = users.map((u) =>
+-      u.id === targetUserId ? { ...u, pin: newPin, failedAttempts: 0, isLocked: false } : u
+-    );
+-    setUsers(updatedUsers);
+-    await storageService.saveUsers(updatedUsers);
+-
+-    if (currentUser && currentUser.id === targetUserId) {
+-      const updatedActive = { ...currentUser, pin: newPin, failedAttempts: 0, isLocked: false };
+-      setCurrentUser(updatedActive);
+-      storageService.saveActiveSession(updatedActive);
+-    }
+-  };
+-  const handleAddExpense = async (newExpense) => {
+-    const nextExpenses = [newExpense, ...expenses];
+-    setExpenses(nextExpenses);
+-    await storageService.saveExpenses(nextExpenses);
+-    if (newExpense.date && newExpense.date.length >= 7) {
+-      const expMonth = newExpense.date.slice(0, 7);
+-      if (expMonth !== activeCycle) setActiveCycle(expMonth);
+-    }
+-  };
+-
+-  const handleSaveEditedExpense = async (original, updatedFields, reason) => {
+-    if (!currentUser.permissions.canEdit) return;
+-    const changes = [];
+-    if (original.description !== updatedFields.description) changes.push(`Description: "${original.description}" -> "${updatedFields.description}"`);
+-    if (original.amount !== updatedFields.amount) changes.push(`Amount: $${original.amount.toFixed(2)} -> $${updatedFields.amount.toFixed(2)}`);
+-    if (original.category !== updatedFields.category) changes.push(`Category: ${original.category} -> ${updatedFields.category}`);
+-    if (original.date !== updatedFields.date) changes.push(`Date: ${original.date} -> ${updatedFields.date}`);
+-
+-    if (changes.length === 0) { setEditingExpense(null); return; }
+-
+-    const now = new Date().toLocaleString();
+-    const updatedExpense = { ...original, ...updatedFields, updatedBy: currentUser.name, updatedAt: now };
+-    const newLogEntry = {
+-      id: Date.now(),
+-      expenseId: original.id,
+-      action: 'MODIFIED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: now,
+-      changes,
+-      reason
+-    };
+-
+-    const nextExpenses = expenses.map((item) => (item.id === original.id ? updatedExpense : item));
+-    const nextLogs = [newLogEntry, ...auditLogs];
+-    setExpenses(nextExpenses);
+-    setAuditLogs(nextLogs);
+-    setEditingExpense(null);
+-    await Promise.all([storageService.saveExpenses(nextExpenses), storageService.saveAuditLogs(nextLogs)]);
+-  };
+-
+-  const handleDeleteExpense = async (expenseToDelete) => {
+-    if (!currentUser || !currentUser.permissions.canDelete) {
+-      alert('Access Denied: You do not have permission to delete expenses.');
+-      return;
+-    }
+-    const deleteLogEntry = {
+-      id: Date.now(),
+-      expenseId: expenseToDelete.id,
+-      action: 'DELETED',
+-      userName: currentUser.name,
+-      userRole: currentUser.role,
+-      timestamp: new Date().toLocaleString(),
+-      changes: [`Removed "${expenseToDelete.description}" ($${expenseToDelete.amount.toFixed(2)} - ${expenseToDelete.category})`],
+-      reason: `Deleted by ${currentUser.name}`
+-    };
+-    const nextExpenses = expenses.filter((item) => item.id !== expenseToDelete.id);
+-    const nextLogs = [deleteLogEntry, ...auditLogs];
+-    setExpenses(nextExpenses);
+-    setAuditLogs(nextLogs);
+-    await Promise.all([storageService.saveExpenses(nextExpenses), storageService.saveAuditLogs(nextLogs)]);
+-  };
+-
+-  const totalSpent = useMemo(() => cycleExpenses.reduce((sum, item) => sum + item.amount, 0), [cycleExpenses]);
+-  const totalIncome = useMemo(() => cycleIncomes.reduce((sum, item) => sum + item.amount, 0), [cycleIncomes]);
+-  const totalBudget = useMemo(() => Object.values(currentCycleBudgets).reduce((sum, val) => sum + val, 0), [currentCycleBudgets]);
+-  const remainingBudget = totalBudget - totalSpent;
+-  const netCashFlow = totalIncome - totalSpent;
++  const workspace = useWorkspace();
++  const {
++    isLoadingData,
++    theme,
++    isMobileMenuOpen,
++    setIsMobileMenuOpen,
++    activeView,
++    setActiveView,
++    users,
++    currentUser,
++    categories,
++    incomeSources,
++    activeCycle,
++    setActiveCycle,
++    monthlyBudgets,
++    expenses,
++    incomes,
++    recurringTemplates,
++    auditLogs,
++    editingExpense,
++    setEditingExpense,
++    isAuditModalOpen,
++    setIsAuditModalOpen,
++    isBackupModalOpen,
++    setIsBackupModalOpen,
++    isChangePinOpen,
++    setIsChangePinOpen,
++    isManageUsersOpen,
++    setIsManageUsersOpen,
++    isNewCycleOpen,
++    setIsNewCycleOpen,
++    isRecurringOpen,
++    setIsRecurringOpen,
++    selectedExpenseHistoryId,
++    setSelectedExpenseHistoryId,
++    handleToggleTheme
++  } = workspace;
++
++  const {
++    availableCycles,
++    currentCycleBudgets,
++    cycleExpenses,
++    cycleIncomes,
++    lockedUsersCount,
++    activeRecurringCount,
++    totalSpent,
++    totalIncome,
++    totalBudget,
++    remainingBudget,
++    netCashFlow
++  } = useReports(workspace);
++
++  const {
++    handleFailedLoginAttempt,
++    handleLogin,
++    handleLogout
++  } = useAuth(workspace);
++
++  const {
++    handleAddIncomeSource,
++    handleRenameIncomeSource,
++    handleDeleteIncomeSource,
++    handleAddIncome,
++    handleDeleteIncome
++  } = useIncomes(workspace);
++
++  const {
++    handleAddRecurringTemplate,
++    handleToggleRecurringActive,
++    handleDeleteRecurringTemplate,
++    buildRecurringExpensesForCycle,
++    handleApplyRecurringToCycle
++  } = useRecurring(workspace);
++
++  const {
++    handleSeedDemoData,
++    handleRestoreBackup,
++    handleFactoryReset
++  } = useBackup(workspace);
++
++  const {
++    handleStartNewCycle,
++    handleAddCategory,
++    handleDeleteCategory,
++    handleUpdateBudget
++  } = useBudgets({ ...workspace, currentCycleBudgets, buildRecurringExpensesForCycle });
++
++  const {
++    handleUnlockUser,
++    handleCreateUser,
++    handleToggleUserDeletePerm,
++    handleDeleteUser,
++    handleUpdateUserPin
++  } = useUsers(workspace);
++
++  const {
++    handleAddExpense,
++    handleSaveEditedExpense,
++    handleDeleteExpense
++  } = useExpenses(workspace);
+ 
+   if (isLoadingData) {
+     return e('div', {
+diff --git a/js/config.js b/js/config.js
+index b97ec8f..2631fd2 100644
+--- a/js/config.js
++++ b/js/config.js
+@@ -68,18 +68,6 @@
+     ],
+ 
+     // Sanitize numeric decimal input (allows digits and up to 2 decimal places)
+-    sanitizeDecimalInput(rawValue) {
+-      let cleaned = String(rawValue).replace(/,/g, '.').replace(/[^0-9.]/g, '');
+-      const parts = cleaned.split('.');
+-      if (parts.length > 2) {
+-        cleaned = parts[0] + '.' + parts.slice(1).join('');
+-      }
+-      if (parts.length === 2 && parts[1].length > 2) {
+-        cleaned = parts[0] + '.' + parts[1].slice(0, 2);
+-      }
+-      return cleaned;
+-    },
+-        // Sanitize numeric decimal input (allows digits and up to 2 decimal places)
+     sanitizeDecimalInput(rawValue) {
+       let cleaned = String(rawValue).replace(/,/g, '.').replace(/[^0-9.]/g, '');
+       const parts = cleaned.split('.');
+diff --git a/js/hooks/useAuth.js b/js/hooks/useAuth.js
+new file mode 100644
+index 0000000..c709935
+--- /dev/null
++++ b/js/hooks/useAuth.js
+@@ -0,0 +1,75 @@
++(function () {
++  const { storageService } = window.AppServices;
++
++  function useAuth({
++    users,
++    setUsers,
++    auditLogs,
++    setAuditLogs,
++    setCurrentUser,
++    setActiveView,
++    setIsMobileMenuOpen
++  }) {
++    const handleFailedLoginAttempt = async (targetUserId) => {
++      let outcome = { locked: false, remaining: 3 };
++      let lockedAccount = null;
++
++      const updatedUsers = users.map((u) => {
++        if (u.id === targetUserId) {
++          const nextAttempts = (u.failedAttempts || 0) + 1;
++          const shouldLock = nextAttempts >= 3;
++          outcome = { locked: shouldLock, remaining: Math.max(0, 3 - nextAttempts) };
++          if (shouldLock && !u.isLocked) lockedAccount = u;
++          return { ...u, failedAttempts: nextAttempts, isLocked: shouldLock };
++        }
++        return u;
++      });
++
++      setUsers(updatedUsers);
++      await storageService.saveUsers(updatedUsers);
++
++      if (lockedAccount) {
++        const lockLog = {
++          id: Date.now(),
++          expenseId: null,
++          action: 'ACCOUNT_LOCKED',
++          userName: lockedAccount.name,
++          userRole: lockedAccount.role,
++          timestamp: new Date().toLocaleString(),
++          changes: [`Account "${lockedAccount.name}" (@${lockedAccount.username}) locked after 3 failed PIN attempts`],
++          reason: 'Security lockout policy'
++        };
++        const updatedLogs = [lockLog, ...auditLogs];
++        setAuditLogs(updatedLogs);
++        await storageService.saveAuditLogs(updatedLogs);
++      }
++      return outcome;
++    };
++
++    const handleLogin = async (user) => {
++      if (user.isLocked) return;
++      const cleanUser = { ...user, failedAttempts: 0, isLocked: false };
++      const updatedUsers = users.map((u) => (u.id === user.id ? cleanUser : u));
++      setUsers(updatedUsers);
++      await storageService.saveUsers(updatedUsers);
++      setCurrentUser(cleanUser);
++      setActiveView('dashboard');
++      storageService.saveActiveSession(cleanUser);
++    };
++
++    const handleLogout = () => {
++      setCurrentUser(null);
++      setIsMobileMenuOpen(false);
++      storageService.clearActiveSession();
++    };
++
++    return {
++      handleFailedLoginAttempt,
++      handleLogin,
++      handleLogout
++    };
++  }
++
++  window.AppHooks = window.AppHooks || {};
++  window.AppHooks.useAuth = useAuth;
++})();
+diff --git a/js/hooks/useBackup.js b/js/hooks/useBackup.js
+new file mode 100644
+index 0000000..407acb8
+--- /dev/null
++++ b/js/hooks/useBackup.js
+@@ -0,0 +1,228 @@
++(function () {
++  const { storageService } = window.AppServices;
++  const { DEFAULT_CATEGORIES, DEFAULT_INCOME_SOURCES, USERS: DEFAULT_USERS } = window.AppConfig;
++
++  function useBackup({
++    currentUser,
++    categories,
++    incomeSources,
++    monthlyBudgets,
++    expenses,
++    incomes,
++    auditLogs,
++    users,
++    setExpenses,
++    setIncomes,
++    setCategories,
++    setIncomeSources,
++    setMonthlyBudgets,
++    setRecurringTemplates,
++    setUsers,
++    setAuditLogs,
++    setActiveCycle,
++    setActiveView
++  }) {
++    const handleSeedDemoData = async () => {
++      if (!currentUser || currentUser.role !== 'admin') return 0;
++
++      const sampleCatalog = [
++        { desc: 'Weekly Groceries', min: 65, max: 130, cat: 'Food' },
++        { desc: 'Lunch & Coffee', min: 15, max: 40, cat: 'Food' },
++        { desc: 'Gas & Commute', min: 30, max: 65, cat: 'Transport' },
++        { desc: 'City Transit Pass', min: 25, max: 45, cat: 'Transport' },
++        { desc: 'Electricity & Water Bill', min: 70, max: 120, cat: 'Utilities' },
++        { desc: 'Fiber Internet', min: 50, max: 65, cat: 'Utilities' },
++        { desc: 'Cinema & Dining Out', min: 35, max: 85, cat: 'Entertainment' },
++        { desc: 'Streaming & Books', min: 15, max: 35, cat: 'Entertainment' }
++      ];
++
++      const availableCatNames = categories.map((c) => c.name);
++      const fallbackCat = availableCatNames[0] || 'Food';
++      const baseDate = new Date();
++      const generatedExpenses = [];
++      const generatedIncomes = [];
++      const nextMonthlyBudgets = { ...monthlyBudgets };
++
++      for (let offset = 0; offset < 6; offset++) {
++        const d = new Date(baseDate.getFullYear(), baseDate.getMonth() - offset, 1);
++        const year = d.getFullYear();
++        const month = String(d.getMonth() + 1).padStart(2, '0');
++        const cycleKey = `${year}-${month}`;
++
++        if (!nextMonthlyBudgets[cycleKey]) {
++          const defaultMap = {};
++          categories.forEach((c) => { defaultMap[c.name] = c.budget; });
++          nextMonthlyBudgets[cycleKey] = defaultMap;
++        }
++
++        generatedIncomes.push({
++          id: 'inc_demo_' + offset + '_' + Date.now(),
++          source: incomeSources[0] || 'Salary',
++          description: 'Monthly Net Salary',
++          amount: 1450.00,
++          date: `${cycleKey}-01`,
++          createdBy: `${currentUser.name} (Sample)`
++        });
++
++        sampleCatalog.forEach((item, idx) => {
++          const targetCategory = availableCatNames.includes(item.cat) ? item.cat : fallbackCat;
++          const rawVal = item.min + Math.random() * (item.max - item.min);
++          const roundedAmount = Math.round(rawVal * 100) / 100;
++          const day = String(Math.min(28, 3 + idx * 3)).padStart(2, '0');
++
++          generatedExpenses.push({
++            id: Date.now() + offset * 1000 + idx,
++            description: item.desc,
++            amount: roundedAmount,
++            category: targetCategory,
++            date: `${cycleKey}-${day}`,
++            createdBy: `${currentUser.name} (Sample)`
++          });
++        });
++      }
++
++      const nextExpenses = [...generatedExpenses, ...expenses];
++      const nextIncomes = [...generatedIncomes, ...incomes];
++      const auditEntry = {
++        id: Date.now() + 99999,
++        expenseId: null,
++        action: 'DEMO_DATA_SEEDED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Generated ${generatedExpenses.length} sample expenses and ${generatedIncomes.length} salary entries across 6 months`],
++        reason: 'Sample dataset generated by Administrator'
++      };
++
++      const nextLogs = [auditEntry, ...auditLogs];
++      setExpenses(nextExpenses);
++      setIncomes(nextIncomes);
++      setMonthlyBudgets(nextMonthlyBudgets);
++      setAuditLogs(nextLogs);
++
++      await Promise.all([
++        storageService.saveExpenses(nextExpenses),
++        storageService.saveIncomes(nextIncomes),
++        storageService.saveMonthlyBudgets(nextMonthlyBudgets),
++        storageService.saveAuditLogs(nextLogs)
++      ]);
++      return generatedExpenses.length;
++    };
++
++    const handleRestoreBackup = async (backupData, sourceFileName) => {
++      if (!currentUser || currentUser.role !== 'admin') return;
++
++      const restoredExpenses = Array.isArray(backupData.expenses) ? backupData.expenses : [];
++      const restoredIncomes = Array.isArray(backupData.incomes) ? backupData.incomes : [];
++      const restoredCategories = Array.isArray(backupData.categories) && backupData.categories.length > 0
++        ? backupData.categories
++        : DEFAULT_CATEGORIES;
++      const restoredIncomeSources = Array.isArray(backupData.incomeSources) && backupData.incomeSources.length > 0
++        ? backupData.incomeSources
++        : DEFAULT_INCOME_SOURCES;
++      const restoredMonthlyBudgets = backupData.monthlyBudgets || {};
++      const restoredRecurring = Array.isArray(backupData.recurringTemplates)
++        ? backupData.recurringTemplates
++        : [];
++      const restoredUsers = Array.isArray(backupData.users) && backupData.users.length > 0
++        ? backupData.users.map((u) => ({
++            ...u,
++            failedAttempts: u.failedAttempts || 0,
++            isLocked: Boolean(u.isLocked)
++          }))
++        : users;
++      const priorLogs = Array.isArray(backupData.auditLogs) ? backupData.auditLogs : [];
++
++      const restoreLog = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'BACKUP_RESTORED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Restored data from "${sourceFileName}" (${restoredExpenses.length} expenses, ${restoredIncomes.length} incomes)`],
++        reason: 'Full JSON backup restoration by Administrator'
++      };
++
++      const nextLogs = [restoreLog, ...priorLogs];
++      await storageService.restoreFullSnapshot({
++        expenses: restoredExpenses,
++        incomes: restoredIncomes,
++        categories: restoredCategories,
++        incomeSources: restoredIncomeSources,
++        monthlyBudgets: restoredMonthlyBudgets,
++        users: restoredUsers,
++        recurringTemplates: restoredRecurring,
++        auditLogs: nextLogs
++      });
++
++      setExpenses(restoredExpenses);
++      setIncomes(restoredIncomes);
++      setCategories(restoredCategories);
++      setIncomeSources(restoredIncomeSources);
++      setMonthlyBudgets(restoredMonthlyBudgets);
++      setRecurringTemplates(restoredRecurring);
++      setUsers(restoredUsers);
++      setAuditLogs(nextLogs);
++    };
++      const handleFactoryReset = async () => {
++      if (!currentUser || currentUser.role !== 'admin') return;
++
++      const currentMonthKey = window.AppConfig.getCurrentMonthKey();
++      const freshBudgetsMap = {};
++      DEFAULT_CATEGORIES.forEach((c) => { freshBudgetsMap[c.name] = c.budget; });
++      const freshMonthlyBudgets = { [currentMonthKey]: freshBudgetsMap };
++
++      // Keep current admin's PIN if customized, reset other accounts to defaults
++      const freshUsers = DEFAULT_USERS.map((defUser) =>
++        defUser.id === currentUser.id
++          ? { ...defUser, pin: currentUser.pin, failedAttempts: 0, isLocked: false }
++          : { ...defUser, failedAttempts: 0, isLocked: false }
++      );
++
++      const resetAuditLog = [
++        {
++          id: Date.now(),
++          expenseId: null,
++          action: 'DATABASE_FACTORY_RESET',
++          userName: currentUser.name,
++          userRole: currentUser.role,
++          timestamp: new Date().toLocaleString(),
++          changes: ['Wiped all expenses, incomes, custom categories, recurring templates, and historical budgets to clean defaults'],
++          reason: 'Factory reset executed by Administrator'
++        }
++      ];
++
++      await storageService.restoreFullSnapshot({
++        expenses: [],
++        incomes: [],
++        categories: DEFAULT_CATEGORIES,
++        incomeSources: DEFAULT_INCOME_SOURCES,
++        monthlyBudgets: freshMonthlyBudgets,
++        users: freshUsers,
++        recurringTemplates: [],
++        auditLogs: resetAuditLog
++      });
++
++      setExpenses([]);
++      setIncomes([]);
++      setCategories(DEFAULT_CATEGORIES);
++      setIncomeSources(DEFAULT_INCOME_SOURCES);
++      setMonthlyBudgets(freshMonthlyBudgets);
++      setRecurringTemplates([]);
++      setUsers(freshUsers);
++      setAuditLogs(resetAuditLog);
++      setActiveCycle(currentMonthKey);
++      setActiveView('dashboard');
++    };
++
++    return {
++      handleSeedDemoData,
++      handleRestoreBackup,
++      handleFactoryReset
++    };
++  }
++
++  window.AppHooks = window.AppHooks || {};
++  window.AppHooks.useBackup = useBackup;
++})();
+diff --git a/js/hooks/useBudgets.js b/js/hooks/useBudgets.js
+new file mode 100644
+index 0000000..0fe1896
+--- /dev/null
++++ b/js/hooks/useBudgets.js
+@@ -0,0 +1,132 @@
++(function () {
++  const { storageService } = window.AppServices;
++  const { EXTRA_COLORS, formatMonthLabel } = window.AppConfig;
++
++  function useBudgets({
++    currentUser,
++    categories,
++    setCategories,
++    monthlyBudgets,
++    setMonthlyBudgets,
++    activeCycle,
++    currentCycleBudgets,
++    setActiveCycle,
++    expenses,
++    setExpenses,
++    auditLogs,
++    setAuditLogs,
++    setActiveView,
++    setIsNewCycleOpen,
++    buildRecurringExpensesForCycle
++  }) {
++    const handleStartNewCycle = async (targetMonthKey, newBudgetsMap, autoImportRecurring) => {
++      const nextBudgets = { ...monthlyBudgets, [targetMonthKey]: newBudgetsMap };
++      setMonthlyBudgets(nextBudgets);
++      await storageService.saveMonthlyBudgets(nextBudgets);
++
++      let importedItems = [];
++      if (autoImportRecurring) {
++        importedItems = buildRecurringExpensesForCycle(targetMonthKey, expenses);
++        if (importedItems.length > 0) {
++          const nextExpenses = [...importedItems, ...expenses];
++          setExpenses(nextExpenses);
++          await storageService.saveExpenses(nextExpenses);
++        }
++      }
++
++      setActiveCycle(targetMonthKey);
++      setActiveView('dashboard');
++      setIsNewCycleOpen(false);
++
++      const totalNewBudget = Object.values(newBudgetsMap).reduce((s, v) => s + v, 0);
++      const changeDetails = [`Initialized monthly cycle "${formatMonthLabel(targetMonthKey)}" with total budget $${totalNewBudget.toFixed(2)}`];
++      if (importedItems.length > 0) changeDetails.push(`Auto-imported ${importedItems.length} recurring expense(s)`);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'NEW_CYCLE',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: changeDetails,
++        reason: 'Monthly cycle setup'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++    };
++
++    const handleAddCategory = async (categoryName, defaultBudget) => {
++      if (!currentUser || !currentUser.permissions.canEditBudgets) return;
++      const assignedColor = EXTRA_COLORS[categories.length % EXTRA_COLORS.length];
++      const nextCategories = [...categories, { name: categoryName, budget: defaultBudget, color: assignedColor }];
++      const nextBudgets = {
++        ...monthlyBudgets,
++        [activeCycle]: { ...(monthlyBudgets[activeCycle] || currentCycleBudgets), [categoryName]: defaultBudget }
++      };
++
++      setCategories(nextCategories);
++      setMonthlyBudgets(nextBudgets);
++      await Promise.all([
++        storageService.saveCategories(nextCategories),
++        storageService.saveMonthlyBudgets(nextBudgets)
++      ]);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'CATEGORY_ADDED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Added category "${categoryName}" with default budget $${defaultBudget.toFixed(2)}`],
++        reason: 'Category configuration'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++    };
++
++    const handleDeleteCategory = async (categoryName) => {
++      if (!currentUser || !currentUser.permissions.canEditBudgets || categories.length <= 1) return;
++      const nextCategories = categories.filter((c) => c.name !== categoryName);
++      setCategories(nextCategories);
++      await storageService.saveCategories(nextCategories);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'CATEGORY_REMOVED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Removed category "${categoryName}" from active list`],
++        reason: 'Category configuration'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++    };
++
++    const handleUpdateBudget = async (categoryName, newValue) => {
++      if (!currentUser.permissions.canEditBudgets) return;
++      const nextBudgets = {
++        ...monthlyBudgets,
++        [activeCycle]: { ...(monthlyBudgets[activeCycle] || currentCycleBudgets), [categoryName]: Math.max(0, Number(newValue)) }
++      };
++      setMonthlyBudgets(nextBudgets);
++      await storageService.saveMonthlyBudgets(nextBudgets);
++    };
++
++    return {
++      handleStartNewCycle,
++      handleAddCategory,
++      handleDeleteCategory,
++      handleUpdateBudget
++    };
++  }
++
++  window.AppHooks = window.AppHooks || {};
++  window.AppHooks.useBudgets = useBudgets;
++})();
+diff --git a/js/hooks/useExpenses.js b/js/hooks/useExpenses.js
+new file mode 100644
+index 0000000..48f6a3f
+--- /dev/null
++++ b/js/hooks/useExpenses.js
+@@ -0,0 +1,86 @@
++(function () {
++  const { storageService } = window.AppServices;
++
++  function useExpenses({
++    currentUser,
++    expenses,
++    setExpenses,
++    activeCycle,
++    setActiveCycle,
++    auditLogs,
++    setAuditLogs,
++    setEditingExpense
++  }) {
++    const handleAddExpense = async (newExpense) => {
++      const nextExpenses = [newExpense, ...expenses];
++      setExpenses(nextExpenses);
++      await storageService.saveExpenses(nextExpenses);
++      if (newExpense.date && newExpense.date.length >= 7) {
++        const expMonth = newExpense.date.slice(0, 7);
++        if (expMonth !== activeCycle) setActiveCycle(expMonth);
++      }
++    };
++
++    const handleSaveEditedExpense = async (original, updatedFields, reason) => {
++      if (!currentUser.permissions.canEdit) return;
++      const changes = [];
++      if (original.description !== updatedFields.description) changes.push(`Description: "${original.description}" -> "${updatedFields.description}"`);
++      if (original.amount !== updatedFields.amount) changes.push(`Amount: $${original.amount.toFixed(2)} -> $${updatedFields.amount.toFixed(2)}`);
++      if (original.category !== updatedFields.category) changes.push(`Category: ${original.category} -> ${updatedFields.category}`);
++      if (original.date !== updatedFields.date) changes.push(`Date: ${original.date} -> ${updatedFields.date}`);
++
++      if (changes.length === 0) { setEditingExpense(null); return; }
++
++      const now = new Date().toLocaleString();
++      const updatedExpense = { ...original, ...updatedFields, updatedBy: currentUser.name, updatedAt: now };
++      const newLogEntry = {
++        id: Date.now(),
++        expenseId: original.id,
++        action: 'MODIFIED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: now,
++        changes,
++        reason
++      };
++
++      const nextExpenses = expenses.map((item) => (item.id === original.id ? updatedExpense : item));
++      const nextLogs = [newLogEntry, ...auditLogs];
++      setExpenses(nextExpenses);
++      setAuditLogs(nextLogs);
++      setEditingExpense(null);
++      await Promise.all([storageService.saveExpenses(nextExpenses), storageService.saveAuditLogs(nextLogs)]);
++    };
++
++    const handleDeleteExpense = async (expenseToDelete) => {
++      if (!currentUser || !currentUser.permissions.canDelete) {
++        alert('Access Denied: You do not have permission to delete expenses.');
++        return;
++      }
++      const deleteLogEntry = {
++        id: Date.now(),
++        expenseId: expenseToDelete.id,
++        action: 'DELETED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Removed "${expenseToDelete.description}" ($${expenseToDelete.amount.toFixed(2)} - ${expenseToDelete.category})`],
++        reason: `Deleted by ${currentUser.name}`
++      };
++      const nextExpenses = expenses.filter((item) => item.id !== expenseToDelete.id);
++      const nextLogs = [deleteLogEntry, ...auditLogs];
++      setExpenses(nextExpenses);
++      setAuditLogs(nextLogs);
++      await Promise.all([storageService.saveExpenses(nextExpenses), storageService.saveAuditLogs(nextLogs)]);
++    };
++
++    return {
++      handleAddExpense,
++      handleSaveEditedExpense,
++      handleDeleteExpense
++    };
++  }
++
++  window.AppHooks = window.AppHooks || {};
++  window.AppHooks.useExpenses = useExpenses;
++})();
+diff --git a/js/hooks/useIncomes.js b/js/hooks/useIncomes.js
+new file mode 100644
+index 0000000..98c8724
+--- /dev/null
++++ b/js/hooks/useIncomes.js
+@@ -0,0 +1,148 @@
++(function () {
++  const { storageService } = window.AppServices;
++
++  function useIncomes({
++    currentUser,
++    incomeSources,
++    setIncomeSources,
++    incomes,
++    setIncomes,
++    auditLogs,
++    setAuditLogs,
++    activeCycle,
++    setActiveCycle
++  }) {
++    const handleAddIncomeSource = async (newSourceName) => {
++      if (!currentUser || !currentUser.permissions.canEditBudgets) return;
++      const nextSources = [...incomeSources, newSourceName];
++      setIncomeSources(nextSources);
++      await storageService.saveIncomeSources(nextSources);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'INCOME_TYPE_ADDED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Added income type "${newSourceName}"`],
++        reason: 'Income types configuration'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++    };
++
++    const handleRenameIncomeSource = async (oldName, newName) => {
++      if (!currentUser || !currentUser.permissions.canEditBudgets) return;
++      const nextSources = incomeSources.map((s) => (s === oldName ? newName : s));
++      const nextIncomes = incomes.map((inc) =>
++        inc.source === oldName ? { ...inc, source: newName } : inc
++      );
++
++      setIncomeSources(nextSources);
++      setIncomes(nextIncomes);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'INCOME_TYPE_RENAMED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Renamed income type "${oldName}" -> "${newName}"`],
++        reason: 'Income types configuration'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++
++      await Promise.all([
++        storageService.saveIncomeSources(nextSources),
++        storageService.saveIncomes(nextIncomes),
++        storageService.saveAuditLogs(nextLogs)
++      ]);
++    };
++
++    const handleDeleteIncomeSource = async (sourceName) => {
++      if (!currentUser || !currentUser.permissions.canEditBudgets || incomeSources.length <= 1) return;
++      const nextSources = incomeSources.filter((s) => s !== sourceName);
++      setIncomeSources(nextSources);
++      await storageService.saveIncomeSources(nextSources);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'INCOME_TYPE_REMOVED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Removed income type "${sourceName}"`],
++        reason: 'Income types configuration'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++    };
++
++    const handleAddIncome = async (newIncome) => {
++      const nextIncomes = [newIncome, ...incomes];
++      setIncomes(nextIncomes);
++      await storageService.saveIncomes(nextIncomes);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'INCOME_ADDED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Recorded income "${newIncome.description}" (+$${newIncome.amount.toFixed(2)} - ${newIncome.source})`],
++        reason: 'Cash inflow recorded'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++
++      if (newIncome.date && newIncome.date.length >= 7) {
++        const incMonth = newIncome.date.slice(0, 7);
++        if (incMonth !== activeCycle) setActiveCycle(incMonth);
++      }
++    };
++
++    const handleDeleteIncome = async (incomeToDelete) => {
++      if (!currentUser || !currentUser.permissions.canDelete) {
++        alert('Access Denied: You do not have permission to delete records.');
++        return;
++      }
++
++      const nextIncomes = incomes.filter((item) => item.id !== incomeToDelete.id);
++      setIncomes(nextIncomes);
++      await storageService.saveIncomes(nextIncomes);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'INCOME_DELETED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Removed income "${incomeToDelete.description}" ($${incomeToDelete.amount.toFixed(2)} - ${incomeToDelete.source})`],
++        reason: `Deleted by ${currentUser.name}`
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++    };
++
++    return {
++      handleAddIncomeSource,
++      handleRenameIncomeSource,
++      handleDeleteIncomeSource,
++      handleAddIncome,
++      handleDeleteIncome
++    };
++  }
++
++  window.AppHooks = window.AppHooks || {};
++  window.AppHooks.useIncomes = useIncomes;
++})();
+diff --git a/js/hooks/useRecurring.js b/js/hooks/useRecurring.js
+new file mode 100644
+index 0000000..36afcc5
+--- /dev/null
++++ b/js/hooks/useRecurring.js
+@@ -0,0 +1,123 @@
++(function () {
++  const { storageService } = window.AppServices;
++  const { formatMonthLabel } = window.AppConfig;
++
++  function useRecurring({
++    currentUser,
++    recurringTemplates,
++    setRecurringTemplates,
++    expenses,
++    setExpenses,
++    auditLogs,
++    setAuditLogs
++  }) {
++    const handleAddRecurringTemplate = async (newTemplate) => {
++      const nextTemplates = [...recurringTemplates, newTemplate];
++      setRecurringTemplates(nextTemplates);
++      await storageService.saveRecurringTemplates(nextTemplates);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'RECURRING_ADDED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Added recurring template "${newTemplate.description}" ($${newTemplate.amount.toFixed(2)} - ${newTemplate.category}, Day ${newTemplate.dayOfMonth})`],
++        reason: 'Recurring expense configuration'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++    };
++
++    const handleToggleRecurringActive = async (templateId) => {
++      const nextTemplates = recurringTemplates.map((t) =>
++        t.id === templateId ? { ...t, isActive: !t.isActive } : t
++      );
++      setRecurringTemplates(nextTemplates);
++      await storageService.saveRecurringTemplates(nextTemplates);
++    };
++
++    const handleDeleteRecurringTemplate = async (templateId) => {
++      const target = recurringTemplates.find((t) => t.id === templateId);
++      if (!target) return;
++      const nextTemplates = recurringTemplates.filter((t) => t.id !== templateId);
++      setRecurringTemplates(nextTemplates);
++      await storageService.saveRecurringTemplates(nextTemplates);
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'RECURRING_REMOVED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Removed recurring template "${target.description}"`],
++        reason: 'Recurring expense configuration'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++    };
++
++    const buildRecurringExpensesForCycle = (targetMonthKey, existingExpensesList) => {
++      const activeTpls = recurringTemplates.filter((t) => t.isActive);
++      const createdItems = [];
++      activeTpls.forEach((tpl, idx) => {
++        const alreadyExists = existingExpensesList.some(
++          (exp) => exp.date && exp.date.startsWith(targetMonthKey) && exp.recurringId === tpl.id
++        );
++        if (!alreadyExists) {
++          const paddedDay = String(tpl.dayOfMonth).padStart(2, '0');
++          createdItems.push({
++            id: Date.now() + idx + Math.floor(Math.random() * 1000),
++            recurringId: tpl.id,
++            description: tpl.description,
++            amount: tpl.amount,
++            category: tpl.category,
++            date: `${targetMonthKey}-${paddedDay}`,
++            createdBy: `${currentUser.name} (Recurring)`
++          });
++        }
++      });
++      return createdItems;
++    };
++
++    const handleApplyRecurringToCycle = (targetMonthKey) => {
++      const newItems = buildRecurringExpensesForCycle(targetMonthKey, expenses);
++      if (newItems.length === 0) return 0;
++
++      const nextExpenses = [...newItems, ...expenses];
++      setExpenses(nextExpenses);
++      storageService.saveExpenses(nextExpenses);
++
++      const totalImported = newItems.reduce((sum, item) => sum + item.amount, 0);
++      const auditEntry = {
++        id: Date.now() + 999,
++        expenseId: null,
++        action: 'RECURRING_APPLIED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Imported ${newItems.length} recurring expense(s) totaling $${totalImported.toFixed(2)} into ${formatMonthLabel(targetMonthKey)}`],
++        reason: 'Recurring batch import'
++      };
++      const nextLogs = [auditEntry, ...auditLogs];
++      setAuditLogs(nextLogs);
++      storageService.saveAuditLogs(nextLogs);
++      return newItems.length;
++    };
++
++    return {
++      handleAddRecurringTemplate,
++      handleToggleRecurringActive,
++      handleDeleteRecurringTemplate,
++      buildRecurringExpensesForCycle,
++      handleApplyRecurringToCycle
++    };
++  }
++
++  window.AppHooks = window.AppHooks || {};
++  window.AppHooks.useRecurring = useRecurring;
++})();
+diff --git a/js/hooks/useReports.js b/js/hooks/useReports.js
+new file mode 100644
+index 0000000..5a18a62
+--- /dev/null
++++ b/js/hooks/useReports.js
+@@ -0,0 +1,70 @@
++(function () {
++  const { useMemo } = React;
++
++  function useReports({
++    activeCycle,
++    monthlyBudgets,
++    expenses,
++    incomes,
++    categories,
++    users,
++    recurringTemplates
++  }) {
++    const availableCycles = useMemo(() => {
++      const cycleSet = new Set([activeCycle, ...Object.keys(monthlyBudgets)]);
++      expenses.forEach((exp) => {
++        if (exp.date && exp.date.length >= 7) cycleSet.add(exp.date.slice(0, 7));
++      });
++      incomes.forEach((inc) => {
++        if (inc.date && inc.date.length >= 7) cycleSet.add(inc.date.slice(0, 7));
++      });
++      return Array.from(cycleSet).sort((a, b) => b.localeCompare(a));
++    }, [activeCycle, monthlyBudgets, expenses, incomes]);
++
++    const currentCycleBudgets = useMemo(() => {
++      const storedForCycle = monthlyBudgets[activeCycle] || {};
++      const resolved = {};
++      categories.forEach((catObj) => {
++        resolved[catObj.name] =
++          storedForCycle[catObj.name] !== undefined ? storedForCycle[catObj.name] : catObj.budget;
++      });
++      return resolved;
++    }, [monthlyBudgets, activeCycle, categories]);
++
++    const cycleExpenses = useMemo(
++      () => expenses.filter((exp) => exp.date && exp.date.startsWith(activeCycle)),
++      [expenses, activeCycle]
++    );
++
++    const cycleIncomes = useMemo(
++      () => incomes.filter((inc) => inc.date && inc.date.startsWith(activeCycle)),
++      [incomes, activeCycle]
++    );
++
++    const lockedUsersCount = useMemo(() => users.filter((u) => u.isLocked).length, [users]);
++    const activeRecurringCount = useMemo(() => recurringTemplates.filter((t) => t.isActive).length, [recurringTemplates]);
++
++    const totalSpent = useMemo(() => cycleExpenses.reduce((sum, item) => sum + item.amount, 0), [cycleExpenses]);
++    const totalIncome = useMemo(() => cycleIncomes.reduce((sum, item) => sum + item.amount, 0), [cycleIncomes]);
++    const totalBudget = useMemo(() => Object.values(currentCycleBudgets).reduce((sum, val) => sum + val, 0), [currentCycleBudgets]);
++    const remainingBudget = totalBudget - totalSpent;
++    const netCashFlow = totalIncome - totalSpent;
++
++    return {
++      availableCycles,
++      currentCycleBudgets,
++      cycleExpenses,
++      cycleIncomes,
++      lockedUsersCount,
++      activeRecurringCount,
++      totalSpent,
++      totalIncome,
++      totalBudget,
++      remainingBudget,
++      netCashFlow
++    };
++  }
++
++  window.AppHooks = window.AppHooks || {};
++  window.AppHooks.useReports = useReports;
++})();
+diff --git a/js/hooks/useUsers.js b/js/hooks/useUsers.js
+new file mode 100644
+index 0000000..baf952e
+--- /dev/null
++++ b/js/hooks/useUsers.js
+@@ -0,0 +1,133 @@
++(function () {
++  const { storageService } = window.AppServices;
++
++  function useUsers({
++    currentUser,
++    users,
++    setUsers,
++    auditLogs,
++    setAuditLogs,
++    setCurrentUser
++  }) {
++    const handleUnlockUser = async (targetUserId) => {
++      if (!currentUser || currentUser.role !== 'admin') return;
++      const target = users.find((u) => u.id === targetUserId);
++      if (!target) return;
++
++      const updatedUsers = users.map((u) =>
++        u.id === targetUserId ? { ...u, failedAttempts: 0, isLocked: false } : u
++      );
++      setUsers(updatedUsers);
++      await storageService.saveUsers(updatedUsers);
++
++      const unlockLog = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'ACCOUNT_UNLOCKED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Unlocked account "${target.name}" (@${target.username}) and reset failed attempts`],
++        reason: 'Account unlocked by Administrator'
++      };
++      const nextLogs = [unlockLog, ...auditLogs];
++      setAuditLogs(nextLogs);
++      await storageService.saveAuditLogs(nextLogs);
++    };
++
++    const handleCreateUser = async (newUser) => {
++      if (!currentUser || currentUser.role !== 'admin') return;
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'USER_CREATED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Created account "${newUser.name}" (@${newUser.username}) | Role: ${newUser.role.toUpperCase()} | Can Delete: ${newUser.permissions.canDelete ? 'YES' : 'NO'}`],
++        reason: 'User provisioning by Administrator'
++      };
++      const nextUsers = [...users, newUser];
++      const nextLogs = [auditEntry, ...auditLogs];
++      setUsers(nextUsers);
++      setAuditLogs(nextLogs);
++      await Promise.all([storageService.saveUsers(nextUsers), storageService.saveAuditLogs(nextLogs)]);
++    };
++
++    const handleToggleUserDeletePerm = async (targetUserId) => {
++      if (!currentUser || currentUser.role !== 'admin') return;
++      let toggledUser = null;
++      const updatedUsers = users.map((u) => {
++        if (u.id === targetUserId && u.role !== 'admin') {
++          toggledUser = { ...u, permissions: { ...u.permissions, canDelete: !u.permissions.canDelete } };
++          return toggledUser;
++        }
++        return u;
++      });
++
++      if (toggledUser) {
++        const auditEntry = {
++          id: Date.now(),
++          expenseId: null,
++          action: 'PERMISSION_CHANGED',
++          userName: currentUser.name,
++          userRole: currentUser.role,
++          timestamp: new Date().toLocaleString(),
++          changes: [`Updated "${toggledUser.name}" (@${toggledUser.username}): Can Delete Expenses = ${toggledUser.permissions.canDelete ? 'ENABLED' : 'DISABLED'}`],
++          reason: 'Permission updated by Administrator'
++        };
++        const nextLogs = [auditEntry, ...auditLogs];
++        setUsers(updatedUsers);
++        setAuditLogs(nextLogs);
++        await Promise.all([storageService.saveUsers(updatedUsers), storageService.saveAuditLogs(nextLogs)]);
++      }
++    };
++
++    const handleDeleteUser = async (targetUserId) => {
++      if (!currentUser || currentUser.role !== 'admin' || targetUserId === currentUser.id || targetUserId === 'u1') return;
++      const target = users.find((u) => u.id === targetUserId);
++      if (!target) return;
++
++      const auditEntry = {
++        id: Date.now(),
++        expenseId: null,
++        action: 'USER_REMOVED',
++        userName: currentUser.name,
++        userRole: currentUser.role,
++        timestamp: new Date().toLocaleString(),
++        changes: [`Removed user account "${target.name}" (@${target.username})`],
++        reason: 'User removed by Administrator'
++      };
++      const nextUsers = users.filter((u) => u.id !== targetUserId);
++      const nextLogs = [auditEntry, ...auditLogs];
++      setUsers(nextUsers);
++      setAuditLogs(nextLogs);
++      await Promise.all([storageService.saveUsers(nextUsers), storageService.saveAuditLogs(nextLogs)]);
++    };
++
++    const handleUpdateUserPin = async (targetUserId, newPin) => {
++      const updatedUsers = users.map((u) =>
++        u.id === targetUserId ? { ...u, pin: newPin, failedAttempts: 0, isLocked: false } : u
++      );
++      setUsers(updatedUsers);
++      await storageService.saveUsers(updatedUsers);
++
++      if (currentUser && currentUser.id === targetUserId) {
++        const updatedActive = { ...currentUser, pin: newPin, failedAttempts: 0, isLocked: false };
++        setCurrentUser(updatedActive);
++        storageService.saveActiveSession(updatedActive);
++      }
++    };
++
++    return {
++      handleUnlockUser,
++      handleCreateUser,
++      handleToggleUserDeletePerm,
++      handleDeleteUser,
++      handleUpdateUserPin
++    };
++  }
++
++  window.AppHooks = window.AppHooks || {};
++  window.AppHooks.useUsers = useUsers;
++})();
+diff --git a/js/hooks/useWorkspace.js b/js/hooks/useWorkspace.js
+new file mode 100644
+index 0000000..44523a8
+--- /dev/null
++++ b/js/hooks/useWorkspace.js
+@@ -0,0 +1,110 @@
++(function () {
++  const { useState, useEffect } = React;
++  const { DEFAULT_CATEGORIES, DEFAULT_INCOME_SOURCES, USERS: DEFAULT_USERS } = window.AppConfig;
++  const { storageService } = window.AppServices;
++
++  function useWorkspace() {
++    const [isLoadingData, setIsLoadingData] = useState(true);
++    const [theme, setTheme] = useState(() => storageService.getTheme());
++    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
++    const [activeView, setActiveView] = useState('dashboard');
++
++    const [users, setUsers] = useState(DEFAULT_USERS);
++    const [currentUser, setCurrentUser] = useState(() => storageService.getActiveSession());
++    const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
++    const [incomeSources, setIncomeSources] = useState(DEFAULT_INCOME_SOURCES);
++    const [activeCycle, setActiveCycle] = useState(() => storageService.getActiveCycle());
++    const [monthlyBudgets, setMonthlyBudgets] = useState({});
++    const [expenses, setExpenses] = useState([]);
++    const [incomes, setIncomes] = useState([]);
++    const [recurringTemplates, setRecurringTemplates] = useState([]);
++    const [auditLogs, setAuditLogs] = useState([]);
++
++    const [editingExpense, setEditingExpense] = useState(null);
++    const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
++    const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
++    const [isChangePinOpen, setIsChangePinOpen] = useState(false);
++    const [isManageUsersOpen, setIsManageUsersOpen] = useState(false);
++    const [isNewCycleOpen, setIsNewCycleOpen] = useState(false);
++    const [isRecurringOpen, setIsRecurringOpen] = useState(false);
++    const [selectedExpenseHistoryId, setSelectedExpenseHistoryId] = useState(null);
++    useEffect(() => {
++      let isMounted = true;
++      storageService.loadAllInitialData().then((data) => {
++        if (!isMounted) return;
++        setUsers(data.users);
++        setCategories(data.categories);
++        setIncomeSources(data.incomeSources || DEFAULT_INCOME_SOURCES);
++        setMonthlyBudgets(data.monthlyBudgets);
++        setExpenses(data.expenses);
++        setIncomes(data.incomes || []);
++        setRecurringTemplates(data.recurringTemplates || []);
++        setAuditLogs(data.auditLogs);
++        setIsLoadingData(false);
++      });
++      return () => { isMounted = false; };
++    }, []);
++
++    useEffect(() => {
++      document.documentElement.setAttribute('data-theme', theme);
++      storageService.saveTheme(theme);
++    }, [theme]);
++
++    useEffect(() => {
++      storageService.saveActiveCycle(activeCycle);
++    }, [activeCycle]);
++
++    const handleToggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
++
++    return {
++      isLoadingData,
++      setIsLoadingData,
++      theme,
++      setTheme,
++      isMobileMenuOpen,
++      setIsMobileMenuOpen,
++      activeView,
++      setActiveView,
++      users,
++      setUsers,
++      currentUser,
++      setCurrentUser,
++      categories,
++      setCategories,
++      incomeSources,
++      setIncomeSources,
++      activeCycle,
++      setActiveCycle,
++      monthlyBudgets,
++      setMonthlyBudgets,
++      expenses,
++      setExpenses,
++      incomes,
++      setIncomes,
++      recurringTemplates,
++      setRecurringTemplates,
++      auditLogs,
++      setAuditLogs,
++      editingExpense,
++      setEditingExpense,
++      isAuditModalOpen,
++      setIsAuditModalOpen,
++      isBackupModalOpen,
++      setIsBackupModalOpen,
++      isChangePinOpen,
++      setIsChangePinOpen,
++      isManageUsersOpen,
++      setIsManageUsersOpen,
++      isNewCycleOpen,
++      setIsNewCycleOpen,
++      isRecurringOpen,
++      setIsRecurringOpen,
++      selectedExpenseHistoryId,
++      setSelectedExpenseHistoryId,
++      handleToggleTheme
++    };
++  }
++
++  window.AppHooks = window.AppHooks || {};
++  window.AppHooks.useWorkspace = useWorkspace;
++})();
+diff --git a/tests/modular-app.test.js b/tests/modular-app.test.js
+new file mode 100644
+index 0000000..4dcc3b8
+--- /dev/null
++++ b/tests/modular-app.test.js
+@@ -0,0 +1,177 @@
++const { test } = require('node:test');
++const assert = require('node:assert/strict');
++const { readFileSync } = require('node:fs');
++const path = require('node:path');
++const vm = require('node:vm');
++
++const root = path.resolve(__dirname, '..');
++const read = file => readFileSync(path.join(root, file), 'utf8');
++const scriptPaths = [...read('index.html').matchAll(/<script src="([^"]+)"/g)].map(match => match[1]);
++const admin = { id: 'u1', name: 'Admin', role: 'admin', permissions: { canCreate: true, canEdit: true, canDelete: true, canEditBudgets: true } };
++const analyst = { id: 'u2', name: 'Analyst', username: 'analyst', role: 'editor', permissions: { canDelete: false }, failedAttempts: 0 };
++const expense = { id: 1, description: 'Groceries', amount: 20, category: 'Food', date: '2026-12-05' };
++const income = { id: 2, description: 'Pay', amount: 100, source: 'Salary', date: '2026-12-01' };
++const recurring = { id: 3, description: 'Rent', amount: 70, category: 'Food', dayOfMonth: 1, isActive: true };
++const initial = () => ({
++  users: [admin, analyst], categories: [{ name: 'Food', budget: 200, color: '#000' }, { name: 'Other', budget: 50, color: '#111' }],
++  incomeSources: ['Salary', 'Other'], expenses: [expense], incomes: [income],
++  monthlyBudgets: { '2026-12': { Food: 180 } }, recurringTemplates: [recurring], auditLogs: []
++});
++const clone = value => JSON.parse(JSON.stringify(value));
++
++function setup(session = admin) {
++  const states = [], effects = [], calls = [];
++  let cursor = 0, effectCursor = 0, render;
++  const React = {
++    useState(value) {
++      const index = cursor++;
++      if (!(index in states)) states[index] = typeof value === 'function' ? value() : value;
++      return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
++    },
++    useMemo: callback => callback(),
++    useEffect(callback, deps) {
++      const index = effectCursor++;
++      const last = effects[index];
++      if (!last || deps.some((value, i) => !Object.is(value, last.deps[i]))) {
++        last?.cleanup?.();
++        effects[index] = { deps, cleanup: callback() };
++      }
++    },
++    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
++    Fragment: 'Fragment'
++  };
++  const storageService = new Proxy({
++    getTheme: () => 'light', getActiveSession: () => session, getActiveCycle: () => '2026-12',
++    loadAllInitialData: async () => initial()
++  }, { get(target, key) { return target[key] || ((...args) => { calls.push([key, clone(args)]); return Promise.resolve(); }); } });
++  const components = Object.fromEntries(scriptPaths.filter(file => file.startsWith('js/components/')).map(file => [path.basename(file, '.js'), path.basename(file, '.js')]));
++  // No browser, real credentials, localStorage or Supabase requests.
++  const window = { AppServices: { storageService }, AppComponents: components };
++  const context = vm.createContext({
++    window, React, ReactDOM: { createRoot: () => ({ render: node => { render = node.type; } }) },
++    document: { getElementById: () => ({}), documentElement: { setAttribute() {} } },
++    alert: () => {}
++  });
++  for (const file of scriptPaths.filter(file => file === 'js/config.js' || file.startsWith('js/hooks/') || file === 'js/app.js')) {
++    vm.runInContext(read(file), context, { filename: file });
++  }
++  const redraw = () => { cursor = 0; effectCursor = 0; return render(); };
++  const find = (tree, type) => {
++    if (!tree || typeof tree !== 'object') return null;
++    if (tree.type === type) return tree;
++    for (const child of tree.children || []) { const found = find(child, type); if (found) return found; }
++    return null;
++  };
++  const props = type => {
++    const found = find(redraw(), type);
++    assert.ok(found, 'Missing component: ' + type);
++    return found.props;
++  };
++  return { redraw, props, calls, window, find };
++}
++
++test('loading, dashboard figures, report navigation, theme and modal wiring', async () => {
++  const app = setup();
++  assert.equal(app.redraw().children[0], 'Loading workspace data...');
++  await Promise.resolve();
++  assert.equal(app.props('KpiCards').totalSpent, 20);
++  assert.equal(app.props('KpiCards').totalIncome, 100);
++  assert.equal(app.props('KpiCards').totalBudget, 230);
++  assert.equal(app.props('KpiCards').netCashFlow, 80);
++  app.props('Sidebar').onSelectView('comparison');
++  assert.equal(app.props('MonthComparisonView').activeCycle, '2026-12');
++  app.props('Sidebar').onSelectView('annual');
++  assert.ok(app.props('AnnualReportView').expenses.length);
++  app.props('Sidebar').onSelectView('print');
++  assert.equal(app.props('PrintReportView').expenses.length, 1);
++  app.props('Header').onToggleTheme();
++  assert.equal(app.props('Header').theme, 'dark');
++  app.props('Sidebar').onOpenBackup();
++  assert.equal(typeof app.props('BackupModal').onFactoryReset, 'function');
++  app.props('Sidebar').onOpenAuditLog();
++  assert.equal(app.props('AuditLogModal').auditLogs.length, 0);
++});
++
++test('expense and income operations persist and update totals', async () => {
++  const app = setup(); app.redraw(); await Promise.resolve();
++  const extra = { ...expense, id: 10, amount: 30 };
++  await app.props('ExpenseForm').onAddExpense(extra);
++  assert.equal(app.props('KpiCards').totalSpent, 50);
++  app.props('ExpenseTable').onStartEdit(extra);
++  await app.props('EditExpenseModal').onSave(extra, { ...extra, amount: 40 }, 'Correction');
++  assert.equal(app.props('KpiCards').totalSpent, 60);
++  await app.props('ExpenseTable').onDeleteExpense(extra);
++  assert.equal(app.props('KpiCards').totalSpent, 20);
++  await app.props('IncomeSection').onAddIncome({ ...income, id: 11, amount: 25 });
++  assert.equal(app.props('KpiCards').totalIncome, 125);
++  await app.props('IncomeSection').onDeleteIncome({ ...income, id: 11, amount: 25 });
++  await app.props('IncomeSection').onAddIncomeSource('Bonus');
++  await app.props('IncomeSection').onRenameIncomeSource('Bonus', 'Gift');
++  assert.ok(app.props('IncomeSection').incomeSources.includes('Gift'));
++  await app.props('IncomeSection').onDeleteIncomeSource('Gift');
++  assert.equal(app.props('KpiCards').totalIncome, 100);
++  assert.ok(app.calls.some(([key]) => key === 'saveExpenses'));
++  assert.ok(app.calls.some(([key]) => key === 'saveAuditLogs'));
++});
++
++test('budget categories, recurring import and new monthly cycle', async () => {
++  const app = setup(); app.redraw(); await Promise.resolve();
++  await app.props('BudgetSection').onAddCategory('Travel', 60);
++  await app.props('BudgetSection').onUpdateBudget('Travel', 75);
++  assert.equal(app.props('KpiCards').totalBudget, 305);
++  await app.props('BudgetSection').onDeleteCategory('Travel');
++  app.props('Sidebar').onOpenRecurring();
++  const modal = () => app.props('RecurringModal');
++  await modal().onAddTemplate({ ...recurring, id: 9 });
++  await modal().onToggleTemplateActive(9);
++  await modal().onDeleteTemplate(9);
++  assert.equal(modal().onApplyToActiveCycle('2026-12'), 1);
++  assert.equal(modal().onApplyToActiveCycle('2026-12'), 0);
++  assert.equal(app.props('KpiCards').totalSpent, 90);
++  app.props('Sidebar').onOpenNewCycle();
++  await app.props('NewCycleModal').onStartNewCycle('2027-01', { Food: 100 }, true);
++  assert.equal(app.props('Header').activeCycle, '2027-01');
++  assert.equal(app.props('KpiCards').totalSpent, 70);
++});
++
++test('login lockout, account management, PIN change, and logout', async () => {
++  const app = setup(null); app.redraw(); await Promise.resolve();
++  for (let i = 0; i < 3; i++) await app.props('LoginModal').onFailedAttempt('u2');
++  assert.equal(app.props('LoginModal').users.find(u => u.id === 'u2').isLocked, true);
++  await app.props('LoginModal').onLogin(admin);
++  app.props('Sidebar').onOpenManageUsers();
++  const modal = () => app.props('ManageUsersModal');
++  await modal().onUnlockUser('u2');
++  assert.equal(modal().users.find(u => u.id === 'u2').isLocked, false);
++  await modal().onCreateUser({ ...analyst, id: 'u3' });
++  await modal().onToggleUserDeletePerm('u3');
++  assert.equal(modal().users.find(u => u.id === 'u3').permissions.canDelete, true);
++  await modal().onDeleteUser('u3');
++  assert.ok(!modal().users.some(u => u.id === 'u3'));
++  app.props('Sidebar').onOpenChangePin();
++  await app.props('ChangePinModal').onUpdateUserPin('u1', '9876');
++  assert.equal(app.props('Header').currentUser.pin, '9876');
++  app.props('Header').onLogout();
++  assert.ok(app.props('LoginModal'));
++});
++
++test('backup restore, demo data and reset execute only against mock storage', async () => {
++  const app = setup(); app.redraw(); await Promise.resolve();
++  app.props('Sidebar').onOpenBackup();
++  const modal = () => app.props('BackupModal');
++  assert.equal(await modal().onSeedDemoData(), 48);
++  assert.equal(modal().expenses.length, 49);
++  await modal().onRestoreBackup(initial(), 'mock.json');
++  assert.equal(modal().expenses.length, 1);
++  await modal().onFactoryReset();
++  assert.equal(modal().expenses.length, 0);
++  assert.equal(modal().incomes.length, 0);
++  assert.equal(app.calls.filter(([key]) => key === 'restoreFullSnapshot').length, 2);
++});
++
++test('decimal sanitizer and positive validation remain available', () => {
++  const { window } = setup();
++  assert.equal(window.AppConfig.sanitizeDecimalInput('12,345'), '12.34');
++  assert.equal(window.AppConfig.isValidPositiveAmount('12.34'), true);
++  assert.equal(window.AppConfig.isValidPositiveAmount('0'), false);
++});

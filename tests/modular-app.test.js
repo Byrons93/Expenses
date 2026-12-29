@@ -478,17 +478,27 @@ test(
       100
     );
 
-    assert.ok(
-      app.calls.some(
-        ([key]) => key === 'saveExpenses'
-      )
-    );
+    assert.deepEqual(
+  app.calls.filter(([key]) =>
+    ['createExpense', 'updateExpense', 'deleteExpense']
+      .includes(key)
+  ).map(([key]) => key),
 
-    assert.ok(
-      app.calls.some(
-        ([key]) => key === 'saveAuditLogs'
-      )
-    );
+  ['createExpense', 'updateExpense', 'deleteExpense']
+);
+
+assert.equal(
+  app.calls.filter(([key]) =>
+    key === 'appendAuditLog'
+  ).length,
+  2
+);
+
+assert.ok(
+  !app.calls.some(([key]) =>
+    key === 'saveExpenses'
+  )
+);
 
   }
 );

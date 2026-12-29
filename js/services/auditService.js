@@ -1,6 +1,4 @@
-
 (function () {
-
   const {
     supabaseClient: sb,
     sessionService,
@@ -8,29 +6,20 @@
     databaseService
   } = window.AppServices;
 
-  const {
-    getActiveWorkspaceId
-  } = sessionService;
+  const { getActiveWorkspaceId } = sessionService;
 
   const {
     mapAuditFromDb,
     mapAuditToDb
   } = dataMappers;
 
-  const {
-    syncScopedTable
-  } = databaseService;
+  const { syncScopedTable } = databaseService;
 
   const auditService = {
 
-    // ========================================
-    // GET AUDIT LOGS
-    // ========================================
-
+    // READ
     async getAuditLogs(overrideWsId) {
-
-      const wsId =
-        overrideWsId || getActiveWorkspaceId();
+      const wsId = overrideWsId || getActiveWorkspaceId();
 
       if (!sb) return [];
 
@@ -38,52 +27,54 @@
         .from('audit_logs')
         .select('*')
         .eq('workspace_id', wsId)
-        .order('id', {
-          ascending: false
-        });
+        .order('id', { ascending: false });
 
       if (error) {
         throw new Error(
-          'Could not load AuditLogs: ' +
-          error.message
+          'Could not load AuditLogs: ' + error.message
         );
       }
 
-      return (data || []).map(
-        mapAuditFromDb
-      );
-
+      return (data || []).map(mapAuditFromDb);
     },
 
-    // ========================================
-    // SAVE AUDIT LOGS
-    // ========================================
+    // APPEND SINGLE LOG
+    async appendAuditLog(entry, overrideWsId) {
+      const wsId = overrideWsId || getActiveWorkspaceId();
 
+      if (!sb) {
+        throw new Error('Cloud connection is required.');
+      }
+
+      const { error } = await sb
+        .from('audit_logs')
+        .insert([mapAuditToDb(entry, wsId)]);
+
+      if (error) {
+        throw new Error(
+          'Could not append audit log: ' + error.message
+        );
+      }
+
+      return entry;
+    },
+
+    // BULK SYNCHRONIZATION
     async saveAuditLogs(auditLogs, overrideWsId) {
-
-      const wsId =
-        overrideWsId || getActiveWorkspaceId();
+      const wsId = overrideWsId || getActiveWorkspaceId();
 
       if (!sb) return auditLogs;
-
-      const mapped = auditLogs.map(
-        (log) => mapAuditToDb(log, wsId)
-      );
 
       await syncScopedTable(
         'audit_logs',
         'id',
-        mapped,
+        auditLogs.map(x => mapAuditToDb(x, wsId)),
         wsId
       );
 
       return auditLogs;
-
     }
-
   };
 
-  // Export Audit Service
   window.AppServices.auditService = auditService;
-
 })();

@@ -856,3 +856,226 @@ test('backup service restores all resource types using the active workspace', as
     )
   );
 });
+test('expense CRUD writes only the target record and workspace', async () => {
+  const { service, calls } = setupStorage({
+    data: [{ id: 42 }],
+    error: null
+  });
+
+  service.saveActiveSession({
+    id: 'test-user',
+    workspaceId: 'ws_crud'
+  });
+
+  const expense = {
+    id: 42,
+    description: 'Groceries',
+    amount: 20,
+    category: 'Food',
+    date: '2026-12-05'
+  };
+
+  // CREATE
+  await service.createExpense(expense);
+
+  assert.equal(calls[0][1], 'insert');
+  assert.equal(calls[0][2].length, 1);
+  assert.equal(
+    calls[0][2][0].workspace_id,
+    'ws_crud'
+  );
+
+  // UPDATE
+  calls.length = 0;
+
+  await service.updateExpense({
+    ...expense,
+    amount: 35
+  });
+
+  assert.equal(calls[0][1], 'update');
+  assert.equal(calls[0][2].amount, 35);
+
+  assert.ok(!Object.hasOwn(calls[0][2], 'id'));
+  assert.ok(!Object.hasOwn(calls[0][2], 'workspace_id'));
+
+  assert.ok(calls.some(([, m, k, v]) =>
+    m === 'eq' && k === 'id' && v === 42
+  ));
+
+  assert.ok(calls.some(([, m, k, v]) =>
+    m === 'eq' && k === 'workspace_id' && v === 'ws_crud'
+  ));
+
+  // DELETE
+  calls.length = 0;
+
+  await service.deleteExpense(42);
+
+  assert.equal(calls[0][1], 'delete');
+
+  assert.ok(calls.some(([, m, k, v]) =>
+    m === 'eq' && k === 'id' && v === 42
+  ));
+
+  assert.ok(calls.some(([, m, k, v]) =>
+    m === 'eq' && k === 'workspace_id' && v === 'ws_crud'
+  ));
+
+  assert.equal(writes(calls).length, 1);
+
+  assert.ok(!calls.some(([, m]) =>
+    m === 'upsert'
+  ));
+});
+
+
+test('expense CRUD rejects database errors and missing rows', async () => {
+  const denied = setupStorage({
+    data: null,
+    error: { message: 'Mock denial' }
+  }).service;
+
+  const missing = setupStorage({
+    data: [],
+    error: null
+  }).service;
+
+  await assert.rejects(
+    denied.createExpense({ id: 42 }, 'ws_crud'),
+    /Mock denial/
+  );
+
+  await assert.rejects(
+    denied.updateExpense({ id: 42 }, 'ws_crud'),
+    /Mock denial/
+  );
+
+  await assert.rejects(
+    denied.deleteExpense(42, 'ws_crud'),
+    /Mock denial/
+  );
+
+  await assert.rejects(
+    missing.updateExpense({ id: 42 }, 'ws_crud'),
+    /Expense not found/
+  );
+
+  await assert.rejects(
+    missing.deleteExpense(42, 'ws_crud'),
+    /Expense not found/
+  );
+});
+
+
+test('audit append inserts one row without syncing prior logs', async () => {
+  const { service, calls } = setupStorage({
+    data: null,
+    error: null
+  });
+
+  await service.appendAuditLog({
+    id: 100,
+    expenseId: 42,
+    action: 'MODIFIED'
+  }, 'ws_crud');
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'audit_logs');
+  assert.equal(calls[0][1], 'insert');
+
+  assert.equal(
+    calls[0][2][0].workspace_id,
+    'ws_crud'
+  );
+
+  assert.equal(
+    calls[0][2][0].expense_id,
+    42
+  );
+});
+
+
+test('failed expense write does not change UI state or append audit', async () => {
+  const alerts = [];
+  const stateChanges = [];
+
+  const window = {
+    AppServices: {
+      storageService: {
+        createExpense: async () => {
+          throw Error('Mock write failure');
+        },
+
+        updateExpense: async () => {
+          throw Error('Mock write failure');
+        },
+
+        deleteExpense: async () => {
+          throw Error('Mock write failure');
+        },
+
+        appendAuditLog: async () => {
+          stateChanges.push('audit');
+        }
+      }
+    }
+  };
+
+  vm.runInNewContext(
+    read('js/hooks/useExpenses.js'),
+    {
+      window,
+      alert: message => alerts.push(message)
+    }
+  );
+
+  const hook = window.AppHooks.useExpenses({
+    currentUser: {
+      name: 'Tester',
+      role: 'admin',
+      workspaceId: 'ws_crud',
+
+      permissions: {
+        canCreate: true,
+        canEdit: true,
+        canDelete: true
+      }
+    },
+
+    setExpenses: () => stateChanges.push('expenses'),
+    setAuditLogs: () => stateChanges.push('logs'),
+    setEditingExpense: () => stateChanges.push('editing'),
+    setActiveCycle: () => stateChanges.push('cycle')
+  });
+
+  const expense = {
+    id: 42,
+    description: 'Food',
+    amount: 20,
+    category: 'Food',
+    date: '2026-12-05'
+  };
+
+  assert.equal(
+    await hook.handleAddExpense(expense),
+    false
+  );
+
+  assert.equal(
+    await hook.handleSaveEditedExpense(
+      expense,
+      { ...expense, amount: 35 },
+      'Correction'
+    ),
+    false
+  );
+
+  assert.equal(
+    await hook.handleDeleteExpense(expense),
+    false
+  );
+
+  assert.equal(stateChanges.length, 0);
+  assert.equal(alerts.length, 3);
+});

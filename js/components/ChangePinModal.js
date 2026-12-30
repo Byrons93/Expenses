@@ -14,7 +14,7 @@
 
     const targetUser = users.find((u) => u.id === targetUserId) || currentUser;
 
-    const handleSubmit = (event) => {
+    const handleSubmit = async (event) => {
       event.preventDefault();
       setError('');
       setSuccessMsg('');
@@ -35,7 +35,15 @@
         return;
       }
 
-      onUpdateUserPin(targetUser.id, newPin.trim());
+      const saved = await onUpdateUserPin(
+        targetUser.id,
+        newPin.trim()
+      );
+
+      if (!saved) {
+        setError('Could not update PIN.');
+        return;
+      }
       setSuccessMsg(`PIN updated successfully for ${targetUser.name}!`);
       setCurrentPin('');
       setNewPin('');
@@ -51,22 +59,22 @@
         e('form', { className: 'form-stack', onSubmit: handleSubmit },
           isAdmin
             ? e('div', { className: 'form-group' },
-                e('label', null, 'Select Account to Update'),
-                e('select', {
-                  value: targetUserId,
-                  onChange: (ev) => {
-                    setTargetUserId(ev.target.value);
-                    setError('');
-                    setSuccessMsg('');
-                  }
-                },
-                  users.map((u) =>
-                    e('option', { key: u.id, value: u.id },
-                      `${u.name} (${u.role.toUpperCase()})`
-                    )
+              e('label', null, 'Select Account to Update'),
+              e('select', {
+                value: targetUserId,
+                onChange: (ev) => {
+                  setTargetUserId(ev.target.value);
+                  setError('');
+                  setSuccessMsg('');
+                }
+              },
+                users.map((u) =>
+                  e('option', { key: u.id, value: u.id },
+                    `${u.name} (${u.role.toUpperCase()})`
                   )
                 )
               )
+            )
             : null,
           e('div', { className: 'form-group' },
             e('label', null, `Your Current PIN (${currentUser.name})`),
@@ -102,14 +110,14 @@
           error ? e('div', { className: 'error-banner' }, error) : null,
           successMsg
             ? e('div', {
-                style: {
-                  background: '#dcfce7',
-                  color: '#166534',
-                  padding: '8px 12px',
-                  borderRadius: '8px',
-                  fontSize: '0.85rem'
-                }
-              }, successMsg)
+              style: {
+                background: '#dcfce7',
+                color: '#166534',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                fontSize: '0.85rem'
+              }
+            }, successMsg)
             : null,
           e('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' } },
             e('button', { type: 'button', className: 'btn btn-secondary', onClick: onClose }, 'Close'),

@@ -5,6 +5,7 @@
     currentUser,
     users,
     onCreateUser,
+    onUpdateUserProfile,
     onToggleUserDeletePerm,
     onUnlockUser,
     onDeleteUser,
@@ -18,6 +19,11 @@
     const [canEditBudgets, setCanEditBudgets] = useState(false);
     const [error, setError] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
+    const [editingUserId, setEditingUserId] = useState(null);
+    const [editName, setEditName] = useState('');
+    const [editUsername, setEditUsername] = useState('');
+    const [editError, setEditError] = useState('');
+    const [isSavingProfile, setIsSavingProfile] = useState(false);
 
     if (!currentUser || currentUser.role !== 'admin') {
       return null;
@@ -34,7 +40,7 @@
       }
     };
 
-    const handleSubmit = (event) => {
+    const handleSubmit = async (event) => {
       event.preventDefault();
       setError('');
       setSuccessMsg('');
@@ -74,7 +80,12 @@
         }
       };
 
-      onCreateUser(newUser);
+      const saved = await onCreateUser(newUser);
+
+      if (!saved) {
+        setError('Could not create user.');
+        return;
+      }
       setSuccessMsg(`User "${cleanName}" created successfully!`);
       setFullName('');
       setUsername('');
@@ -83,7 +94,78 @@
       setCanDelete(false);
       setCanEditBudgets(false);
     };
+    // OPEN USER EDITOR
+    const handleStartEdit = (user) => {
 
+      setEditingUserId(user.id);
+      setEditName(user.name || '');
+      setEditUsername(user.username || '');
+      setEditError('');
+      setSuccessMsg('');
+    };
+
+    // SAVE USER PROFILE
+    const handleSaveProfile = async (event) => {
+
+      event.preventDefault();
+
+      if (isSavingProfile) return;
+
+      const name = editName.trim();
+
+      const username = editUsername
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '');
+
+      setEditError('');
+
+      if (!name || !username) {
+        setEditError(
+          'Full name and username are required.'
+        );
+        return;
+      }
+
+      if (
+        users.some(u =>
+          u.id !== editingUserId &&
+          String(u.username || '').toLowerCase() === username
+        )
+      ) {
+        setEditError('Username already exists.');
+        return;
+      }
+
+      setIsSavingProfile(true);
+
+      try {
+        const saved = await onUpdateUserProfile(
+          editingUserId,
+          {
+            name,
+            username
+          }
+        );
+
+        if (!saved) {
+          setEditError('Could not save user profile.');
+          return;
+        }
+
+        setEditingUserId(null);
+
+        setSuccessMsg(
+          `User "${name}" updated successfully!`
+        );
+
+      } catch (error) {
+        setEditError('Could not save user profile.');
+
+      } finally {
+        setIsSavingProfile(false);
+      }
+    };
     return e('div', { className: 'modal-backdrop' },
       e('div', { className: 'modal-box modal-wide' },
         e('div', { className: 'modal-header' },
@@ -178,21 +260,86 @@
           error ? e('div', { className: 'error-banner' }, error) : null,
           successMsg
             ? e('div', {
-                style: {
-                  background: '#dcfce7',
-                  color: '#166534',
-                  padding: '8px 12px',
-                  borderRadius: '8px',
-                  fontSize: '0.85rem'
-                }
-              }, successMsg)
+              style: {
+                background: '#dcfce7',
+                color: '#166534',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                fontSize: '0.85rem'
+              }
+            }, successMsg)
             : null,
 
           e('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
             e('button', { type: 'submit', className: 'btn btn-primary' }, '+ Create User')
           )
         ),
+        // EDIT EXISTING USER
+        editingUserId !== null
+          ? e('form', {
+            className: 'form-stack',
+            onSubmit: handleSaveProfile,
 
+            style: {
+              paddingBottom: '16px',
+              marginBottom: '16px',
+              borderBottom: '1px solid var(--border)'
+            }
+          },
+
+            e('h3', null, 'Edit User Profile'),
+
+            e('div', { className: 'form-group' },
+
+              e('label', null, 'Full Name'),
+
+              e('input', {
+                type: 'text',
+                placeholder: 'Edit full name',
+                value: editName,
+                onChange: ev => setEditName(ev.target.value),
+                disabled: isSavingProfile,
+                required: true
+              })
+            ),
+
+            e('div', { className: 'form-group' },
+
+              e('label', null, 'Username (Login ID)'),
+
+              e('input', {
+                type: 'text',
+                placeholder: 'Edit username',
+                value: editUsername,
+                onChange: ev => setEditUsername(ev.target.value),
+                disabled: isSavingProfile,
+                required: true
+              })
+            ),
+
+            editError
+              ? e('div', {
+                className: 'error-banner'
+              }, editError)
+              : null,
+
+            e('div', { className: 'action-group' },
+
+              e('button', {
+                type: 'submit',
+                className: 'btn btn-primary',
+                disabled: isSavingProfile
+              }, isSavingProfile ? 'Saving...' : 'Save Changes'),
+
+              e('button', {
+                type: 'button',
+                className: 'btn btn-secondary',
+                disabled: isSavingProfile,
+                onClick: () => setEditingUserId(null)
+              }, 'Cancel')
+            )
+          )
+          : null,
         // Existing Users List, Security Status & Permission Toggles
         e('div', null,
           e('h3', { style: { fontSize: '0.95rem', marginBottom: '12px' } }, `Registered Accounts (${users.length})`),
@@ -226,25 +373,25 @@
                     e('td', { className: 'text-center' },
                       isLocked
                         ? e('span', {
-                            style: {
-                              background: '#fee2e2',
-                              color: '#b91c1c',
-                              padding: '2px 8px',
-                              borderRadius: '999px',
-                              fontSize: '0.75rem',
-                              fontWeight: '700'
-                            }
-                          }, 'LOCKED (3/3)')
+                          style: {
+                            background: '#fee2e2',
+                            color: '#b91c1c',
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            fontSize: '0.75rem',
+                            fontWeight: '700'
+                          }
+                        }, 'LOCKED (3/3)')
                         : e('span', {
-                            style: {
-                              background: '#dcfce7',
-                              color: '#166534',
-                              padding: '2px 8px',
-                              borderRadius: '999px',
-                              fontSize: '0.75rem',
-                              fontWeight: '600'
-                            }
-                          }, 'Active')
+                          style: {
+                            background: '#dcfce7',
+                            color: '#166534',
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            fontSize: '0.75rem',
+                            fontWeight: '600'
+                          }
+                        }, 'Active')
                     ),
                     e('td', { className: 'text-center' },
                       e('input', {
@@ -258,22 +405,30 @@
                     ),
                     e('td', { className: 'text-center' },
                       e('div', { className: 'action-group' },
+
+                        e('button', {
+                          type: 'button',
+                          className: 'btn btn-ghost',
+                          disabled: isSavingProfile,
+                          onClick: () => handleStartEdit(u)
+                        }, 'Edit'),
+
                         isLocked
                           ? e('button', {
-                              className: 'btn btn-primary',
-                              style: { padding: '4px 10px', fontSize: '0.78rem' },
-                              onClick: () => {
-                                onUnlockUser(u.id);
-                                setSuccessMsg(`Account "${u.name}" unlocked and failed attempts reset to 0.`);
-                              }
-                            }, 'Unlock')
+                            className: 'btn btn-primary',
+                            style: { padding: '4px 10px', fontSize: '0.78rem' },
+                            onClick: () => {
+                              onUnlockUser(u.id);
+                              setSuccessMsg(`Account "${u.name}" unlocked and failed attempts reset to 0.`);
+                            }
+                          }, 'Unlock')
                           : null,
                         isSelf || u.id === 'u1'
                           ? e('span', { style: { fontSize: '0.78rem', color: 'var(--text-muted)' } }, 'Protected')
                           : e('button', {
-                              className: 'btn btn-danger',
-                              onClick: () => onDeleteUser(u.id)
-                            }, 'Remove')
+                            className: 'btn btn-danger',
+                            onClick: () => onDeleteUser(u.id)
+                          }, 'Remove')
                       )
                     )
                   );

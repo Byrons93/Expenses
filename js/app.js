@@ -124,6 +124,7 @@ function App() {
   const {
     handleUnlockUser,
     handleCreateUser,
+    handleUpdateUserProfile,
     handleToggleUserDeletePerm,
     handleDeleteUser,
     handleUpdateUserPin
@@ -158,7 +159,7 @@ function App() {
     ? auditLogs.filter((log) => log.expenseId === selectedExpenseHistoryId)
     : auditLogs;
 
-    const renderActiveView = () => {
+  const renderActiveView = () => {
     if (activeView === 'comparison') {
       return e(MonthComparisonView, { availableCycles, activeCycle, expenses, monthlyBudgets, categories, onBackToDashboard: () => setActiveView('dashboard') });
     }
@@ -250,7 +251,7 @@ function App() {
     }) : null,
 
     isChangePinOpen ? e(ChangePinModal, { currentUser, users, onUpdateUserPin: handleUpdateUserPin, onClose: () => setIsChangePinOpen(false) }) : null,
-    isManageUsersOpen && currentUser.role === 'admin' ? e(ManageUsersModal, { currentUser, users, onCreateUser: handleCreateUser, onToggleUserDeletePerm: handleToggleUserDeletePerm, onUnlockUser: handleUnlockUser, onDeleteUser: handleDeleteUser, onClose: () => setIsManageUsersOpen(false) }) : null,
+    isManageUsersOpen && currentUser.role === 'admin' ? e(ManageUsersModal, { currentUser, users, onCreateUser: handleCreateUser, onUpdateUserProfile: handleUpdateUserProfile, onToggleUserDeletePerm: handleToggleUserDeletePerm, onUnlockUser: handleUnlockUser, onDeleteUser: handleDeleteUser, onClose: () => setIsManageUsersOpen(false) }) : null,
     isNewCycleOpen ? e(NewCycleModal, { activeCycle, availableCycles, categories, currentCycleBudgets, recurringTemplates, onStartNewCycle: handleStartNewCycle, onClose: () => setIsNewCycleOpen(false) }) : null,
     isRecurringOpen ? e(RecurringModal, { currentUser, activeCycle, categories, recurringTemplates, cycleExpenses, onAddTemplate: handleAddRecurringTemplate, onToggleTemplateActive: handleToggleRecurringActive, onDeleteTemplate: handleDeleteRecurringTemplate, onApplyToActiveCycle: handleApplyRecurringToCycle, onClose: () => setIsRecurringOpen(false) }) : null
   );

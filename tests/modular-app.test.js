@@ -763,7 +763,9 @@ test(
     // Create test user
     await modal().onCreateUser({
       ...analyst,
-      id: 'u3'
+      id: 'u3',
+      username: 'new-analyst',
+      pin: '1234'
     });
 
     // Modify permissions
@@ -795,7 +797,41 @@ test(
       app.props('Header').currentUser.pin,
       '9876'
     );
+    assert.deepEqual(
+      app.calls.filter(([key]) =>
+        [
+          'updateSingleUser',
+          'createUser',
+          'updateUserDeletePermission',
+          'deleteUser',
+          'updateUserPin'
+        ].includes(key)
+      ).map(([key]) => key),
 
+      [
+        'updateSingleUser',
+        'createUser',
+        'updateUserDeletePermission',
+        'deleteUser',
+        'updateUserPin'
+      ]
+    );
+
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'appendAuditLog'
+      ).length,
+      5
+    );
+
+    assert.ok(
+      !app.calls.some(([key]) =>
+        [
+          'saveUsers',
+          'saveAuditLogs'
+        ].includes(key)
+      )
+    );
     // Logout
     app.props('Header').onLogout();
 
@@ -1011,3 +1047,203 @@ test(
 
   }
 );
+test('admin edits another profile and refreshes own active session', async () => {
+
+  const app = setup();
+
+  app.redraw();
+
+  await Promise.resolve();
+
+  app.props('Sidebar').onOpenManageUsers();
+
+  const modal = () =>
+    app.props('ManageUsersModal');
+
+  await modal().onUpdateUserProfile(
+    'u2',
+    {
+      name: 'Updated Analyst',
+      username: 'updated'
+    }
+  );
+
+  assert.equal(
+    modal().users.find(u => u.id === 'u2').name,
+    'Updated Analyst'
+  );
+
+  await modal().onUpdateUserProfile(
+    'u1',
+    {
+      name: 'Updated Admin',
+      username: 'new-admin'
+    }
+  );
+
+  assert.equal(
+    app.props('Header').currentUser.name,
+    'Updated Admin'
+  );
+
+  assert.ok(
+    app.calls.some(([key, args]) =>
+      key === 'saveActiveSession' &&
+      args[0].username === 'new-admin'
+    )
+  );
+
+  assert.equal(
+    app.calls.filter(([key]) =>
+      key === 'updateUserProfile'
+    ).length,
+    2
+  );
+
+  assert.equal(
+    app.calls.filter(([key]) =>
+      key === 'appendAuditLog'
+    ).length,
+    2
+  );
+
+  assert.ok(
+    !app.calls.some(([key]) =>
+      key === 'saveUsers'
+    )
+  );
+});
+test('actual ManageUsersModal keeps editor open after save failure and closes after success', async () => {
+
+  const states = [];
+  const submitted = [];
+
+  let cursor = 0;
+
+  const React = {
+
+    useState(initial) {
+
+      const i = cursor++;
+
+      if (!(i in states)) {
+        states[i] = initial;
+      }
+
+      return [
+        states[i],
+        next => {
+          states[i] = next;
+        }
+      ];
+    },
+
+    createElement: (type, props, ...children) => ({
+      type,
+      props: props || {},
+      children
+    })
+  };
+
+  const window = {
+    AppComponents: {}
+  };
+
+  vm.runInNewContext(
+    read('js/components/ManageUsersModal.js'),
+    { window, React }
+  );
+
+  const render = () => {
+
+    cursor = 0;
+
+    return window.AppComponents.ManageUsersModal({
+
+      currentUser: admin,
+      users: [analyst],
+
+      onUpdateUserProfile: async (id, profile) => {
+
+        submitted.push([
+          id,
+          profile.name,
+          profile.username
+        ]);
+
+        return submitted.length > 1;
+      }
+    });
+  };
+
+  const find = (node, pred) => {
+
+    if (!node || typeof node !== 'object') {
+      return null;
+    }
+
+    if (Array.isArray(node)) {
+
+      for (const child of node) {
+        const hit = find(child, pred);
+
+        if (hit) return hit;
+      }
+
+      return null;
+    }
+
+    if (pred(node)) return node;
+
+    return find(node.children || [], pred);
+  };
+
+  const button = label =>
+    find(render(), node =>
+      node.type === 'button' &&
+      node.children[0] === label
+    );
+
+  const input = placeholder =>
+    find(render(), node =>
+      node.props?.placeholder === placeholder
+    );
+
+  const form = () =>
+    find(render(), node =>
+      node.type === 'form' &&
+      find(node, child =>
+        child.props?.placeholder === 'Edit full name'
+      )
+    );
+
+  button('Edit').props.onClick();
+
+  input('Edit full name').props.onChange({
+    target: { value: 'New Name' }
+  });
+
+  input('Edit username').props.onChange({
+    target: { value: 'NewLogin' }
+  });
+
+  await form().props.onSubmit({
+    preventDefault() { }
+  });
+
+  assert.ok(
+    form(),
+    'Editor stays open after failure'
+  );
+
+  await form().props.onSubmit({
+    preventDefault() { }
+  });
+
+  assert.equal(form(), null);
+
+  assert.deepEqual(
+    submitted[1],
+    ['u2', 'New Name', 'newlogin']
+  );
+});

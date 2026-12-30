@@ -85,7 +85,18 @@
       const num = parseFloat(val);
       return !isNaN(num) && isFinite(num) && num > 0;
     },
+    // Validate non-negative budget limits
+    isValidBudgetLimit(val) {
+      const text = String(val ?? '').trim();
 
+      if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(text)) {
+        return false;
+      }
+
+      const num = Number(text);
+
+      return Number.isFinite(num) && num >= 0;
+    },
     // Helper: Get current YYYY-MM key
     getCurrentMonthKey() {
       const now = new Date();

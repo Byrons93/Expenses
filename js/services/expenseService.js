@@ -1,135 +1,162 @@
 (function () {
-  const {
-    supabaseClient: sb,
-    sessionService,
-    dataMappers,
-    databaseService
-  } = window.AppServices;
+    const {
+        supabaseClient: sb,
+        sessionService,
+        dataMappers,
+        databaseService
+    } = window.AppServices;
 
-  const { getActiveWorkspaceId } = sessionService;
+    const { getActiveWorkspaceId } = sessionService;
 
-  const {
-    mapExpenseFromDb,
-    mapExpenseToDb
-  } = dataMappers;
+    const {
+        mapExpenseFromDb,
+        mapExpenseToDb
+    } = dataMappers;
 
-  const { syncScopedTable } = databaseService;
+    const { syncScopedTable } = databaseService;
 
-  const expenseService = {
+    const expenseService = {
 
-    // READ
-    async getExpenses(overrideWsId) {
-      const wsId = overrideWsId || getActiveWorkspaceId();
+        // READ
+        async getExpenses(overrideWsId) {
+            const wsId = overrideWsId || getActiveWorkspaceId();
 
-      if (!sb) return [];
+            if (!sb) return [];
 
-      const { data, error } = await sb
-        .from('expenses')
-        .select('*')
-        .eq('workspace_id', wsId)
-        .order('expense_date', { ascending: false });
+            const { data, error } = await sb
+                .from('expenses')
+                .select('*')
+                .eq('workspace_id', wsId)
+                .order('expense_date', { ascending: false });
 
-      if (error) {
-        throw new Error(
-          'Could not load Expenses: ' + error.message
-        );
-      }
+            if (error) {
+                throw new Error(
+                    'Could not load Expenses: ' + error.message
+                );
+            }
 
-      return (data || []).map(mapExpenseFromDb);
-    },
+            return (data || []).map(mapExpenseFromDb);
+        },
 
-    // CREATE
-    async createExpense(expense, overrideWsId) {
-      const wsId = overrideWsId || getActiveWorkspaceId();
+        // CREATE
+        async createExpense(expense, overrideWsId) {
+            const wsId = overrideWsId || getActiveWorkspaceId();
 
-      if (!sb) {
-        throw new Error('Cloud connection is required.');
-      }
+            if (!sb) {
+                throw new Error('Cloud connection is required.');
+            }
 
-      const { data, error } = await sb
-        .from('expenses')
-        .insert([mapExpenseToDb(expense, wsId)])
-        .select('id');
+            const { data, error } = await sb
+                .from('expenses')
+                .insert([mapExpenseToDb(expense, wsId)])
+                .select('id');
 
-      if (error || !data || data.length !== 1) {
-        throw new Error(
-          'Could not create expense: ' +
-          (error?.message || 'No row returned.')
-        );
-      }
+            if (error || !data || data.length !== 1) {
+                throw new Error(
+                    'Could not create expense: ' +
+                    (error?.message || 'No row returned.')
+                );
+            }
 
-      return expense;
-    },
+            return expense;
+        },
 
-    // UPDATE
-    async updateExpense(expense, overrideWsId) {
-      const wsId = overrideWsId || getActiveWorkspaceId();
+        // UPDATE
+        async updateExpense(expense, overrideWsId) {
+            const wsId = overrideWsId || getActiveWorkspaceId();
 
-      if (!sb) {
-        throw new Error('Cloud connection is required.');
-      }
+            if (!sb) {
+                throw new Error('Cloud connection is required.');
+            }
 
-      const { id, workspace_id, ...fields } =
-        mapExpenseToDb(expense, wsId);
+            const { id, workspace_id, ...fields } =
+                mapExpenseToDb(expense, wsId);
 
-      const { data, error } = await sb
-        .from('expenses')
-        .update(fields)
-        .eq('id', id)
-        .eq('workspace_id', workspace_id)
-        .select('id');
+            const { data, error } = await sb
+                .from('expenses')
+                .update(fields)
+                .eq('id', id)
+                .eq('workspace_id', workspace_id)
+                .select('id');
 
-      if (error || !data || data.length !== 1) {
-        throw new Error(
-          'Could not update expense: ' +
-          (error?.message || 'Expense not found.')
-        );
-      }
+            if (error || !data || data.length !== 1) {
+                throw new Error(
+                    'Could not update expense: ' +
+                    (error?.message || 'Expense not found.')
+                );
+            }
 
-      return expense;
-    },
+            return expense;
+        },
 
-    // DELETE
-    async deleteExpense(expenseId, overrideWsId) {
-      const wsId = overrideWsId || getActiveWorkspaceId();
+        // DELETE
+        async deleteExpense(expenseId, overrideWsId) {
+            const wsId = overrideWsId || getActiveWorkspaceId();
 
-      if (!sb) {
-        throw new Error('Cloud connection is required.');
-      }
+            if (!sb) {
+                throw new Error('Cloud connection is required.');
+            }
 
-      const { data, error } = await sb
-        .from('expenses')
-        .delete()
-        .eq('id', Number(expenseId))
-        .eq('workspace_id', wsId)
-        .select('id');
+            const { data, error } = await sb
+                .from('expenses')
+                .delete()
+                .eq('id', Number(expenseId))
+                .eq('workspace_id', wsId)
+                .select('id');
 
-      if (error || !data || data.length !== 1) {
-        throw new Error(
-          'Could not delete expense: ' +
-          (error?.message || 'Expense not found.')
-        );
-      }
+            if (error || !data || data.length !== 1) {
+                throw new Error(
+                    'Could not delete expense: ' +
+                    (error?.message || 'Expense not found.')
+                );
+            }
 
-      return true;
-    },
+            return true;
+        },
+        // BATCH INSERT
+        async createExpenses(expenses, overrideWsId) {
+            if (expenses.length === 0) return [];
 
-    // BULK SYNCHRONIZATION
-    async saveExpenses(expenses, overrideWsId) {
-      const wsId = overrideWsId || getActiveWorkspaceId();
+            const wsId = overrideWsId || getActiveWorkspaceId();
 
-      if (!sb) return expenses;
+            if (!sb) {
+                throw new Error('Cloud connection is required.');
+            }
 
-      await syncScopedTable(
-        'expenses',
-        'id',
-        expenses.map(x => mapExpenseToDb(x, wsId)),
-        wsId
-      );
+            const { data, error } = await sb
+                .from('expenses')
+                .insert(
+                    expenses.map(item =>
+                        mapExpenseToDb(item, wsId)
+                    )
+                )
+                .select('id');
 
-      return expenses;
-    }
-  };
+            if (error || !data || data.length !== expenses.length) {
+                throw new Error(
+                    'Could not import expenses: ' +
+                    (error?.message || 'Unexpected number of rows returned.')
+                );
+            }
 
-  window.AppServices.expenseService = expenseService;
+            return expenses;
+        },
+        // BULK SYNCHRONIZATION
+        async saveExpenses(expenses, overrideWsId) {
+            const wsId = overrideWsId || getActiveWorkspaceId();
+
+            if (!sb) return expenses;
+
+            await syncScopedTable(
+                'expenses',
+                'id',
+                expenses.map(x => mapExpenseToDb(x, wsId)),
+                wsId
+            );
+
+            return expenses;
+        }
+    };
+
+    window.AppServices.expenseService = expenseService;
 })();

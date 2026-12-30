@@ -1,6 +1,10 @@
 (function () {
   const { storageService } = window.AppServices;
-  const { EXTRA_COLORS, formatMonthLabel } = window.AppConfig;
+
+  const {
+    EXTRA_COLORS,
+    formatMonthLabel
+  } = window.AppConfig;
 
   function useBudgets({
     currentUser,
@@ -13,24 +17,80 @@
     setActiveCycle,
     expenses,
     setExpenses,
-    auditLogs,
     setAuditLogs,
     setActiveView,
     setIsNewCycleOpen,
     buildRecurringExpensesForCycle
   }) {
-    const handleStartNewCycle = async (targetMonthKey, newBudgetsMap, autoImportRecurring) => {
-      const nextBudgets = { ...monthlyBudgets, [targetMonthKey]: newBudgetsMap };
-      setMonthlyBudgets(nextBudgets);
-      await storageService.saveMonthlyBudgets(nextBudgets);
+
+    // START NEW MONTHLY CYCLE
+    const handleStartNewCycle = async (
+      targetMonthKey,
+      newBudgetsMap,
+      autoImportRecurring
+    ) => {
+
+      if (
+        !currentUser ||
+        !currentUser.permissions.canEditBudgets
+      ) {
+        return false;
+      }
+
+      const wsId =
+        currentUser.workspaceId || 'ws_default';
+
+      try {
+        await storageService.saveCycleBudgets(
+          targetMonthKey,
+          newBudgetsMap,
+          wsId
+        );
+
+      } catch (error) {
+        alert('Could not save cycle: ' + error.message);
+        return false;
+      }
+
+      setMonthlyBudgets(prev => ({
+        ...prev,
+        [targetMonthKey]: {
+          ...prev[targetMonthKey],
+          ...newBudgetsMap
+        }
+      }));
 
       let importedItems = [];
+
+      // IMPORT RECURRING EXPENSES
       if (autoImportRecurring) {
-        importedItems = buildRecurringExpensesForCycle(targetMonthKey, expenses);
+
+        importedItems = buildRecurringExpensesForCycle(
+          targetMonthKey,
+          expenses
+        );
+
         if (importedItems.length > 0) {
-          const nextExpenses = [...importedItems, ...expenses];
-          setExpenses(nextExpenses);
-          await storageService.saveExpenses(nextExpenses);
+
+          try {
+            await storageService.createExpenses(
+              importedItems,
+              wsId
+            );
+
+          } catch (error) {
+            alert(
+              'Budget saved, but recurring import failed: '
+              + error.message
+            );
+
+            return false;
+          }
+
+          setExpenses(prev => [
+            ...importedItems,
+            ...prev
+          ]);
         }
       }
 
@@ -38,9 +98,19 @@
       setActiveView('dashboard');
       setIsNewCycleOpen(false);
 
-      const totalNewBudget = Object.values(newBudgetsMap).reduce((s, v) => s + v, 0);
-      const changeDetails = [`Initialized monthly cycle "${formatMonthLabel(targetMonthKey)}" with total budget $${totalNewBudget.toFixed(2)}`];
-      if (importedItems.length > 0) changeDetails.push(`Auto-imported ${importedItems.length} recurring expense(s)`);
+      const totalNewBudget = Object.values(
+        newBudgetsMap
+      ).reduce((sum, value) => sum + value, 0);
+
+      const changeDetails = [
+        `Initialized monthly cycle "${formatMonthLabel(targetMonthKey)}" with total budget $${totalNewBudget.toFixed(2)}`
+      ];
+
+      if (importedItems.length > 0) {
+        changeDetails.push(
+          `Auto-imported ${importedItems.length} recurring expense(s)`
+        );
+      }
 
       const auditEntry = {
         id: Date.now(),
@@ -52,71 +122,242 @@
         changes: changeDetails,
         reason: 'Monthly cycle setup'
       };
-      const nextLogs = [auditEntry, ...auditLogs];
-      setAuditLogs(nextLogs);
-      await storageService.saveAuditLogs(nextLogs);
+
+      try {
+        await storageService.appendAuditLog(
+          auditEntry,
+          wsId
+        );
+
+        setAuditLogs(prev => [
+          auditEntry,
+          ...prev
+        ]);
+
+      } catch (error) {
+        alert(
+          'Cycle saved, but audit failed: '
+          + error.message
+        );
+      }
+
+      return true;
     };
 
-    const handleAddCategory = async (categoryName, defaultBudget) => {
-      if (!currentUser || !currentUser.permissions.canEditBudgets) return;
-      const assignedColor = EXTRA_COLORS[categories.length % EXTRA_COLORS.length];
-      const nextCategories = [...categories, { name: categoryName, budget: defaultBudget, color: assignedColor }];
-      const nextBudgets = {
-        ...monthlyBudgets,
-        [activeCycle]: { ...(monthlyBudgets[activeCycle] || currentCycleBudgets), [categoryName]: defaultBudget }
+    // AUDIT HELPER
+    const appendBudgetAudit = async (entry, wsId) => {
+
+      try {
+        await storageService.appendAuditLog(
+          entry,
+          wsId
+        );
+
+        setAuditLogs(prev => [
+          entry,
+          ...prev
+        ]);
+
+      } catch (error) {
+        alert(
+          'Budget operation saved, but audit failed: '
+          + error.message
+        );
+      }
+    };
+
+    // CREATE CATEGORY
+    const handleAddCategory = async (
+      categoryName,
+      defaultBudget
+    ) => {
+
+      if (
+        !currentUser ||
+        !currentUser.permissions.canEditBudgets
+      ) {
+        return false;
+      }
+
+      const name = String(categoryName).trim();
+      const budget = Number(defaultBudget);
+
+      if (
+        !name ||
+        !Number.isFinite(budget) ||
+        budget < 0 ||
+        categories.some(c => c.name === name)
+      ) {
+        return false;
+      }
+
+      const wsId =
+        currentUser.workspaceId || 'ws_default';
+
+      const category = {
+        name,
+        budget,
+        color: EXTRA_COLORS[
+          categories.length % EXTRA_COLORS.length
+        ]
       };
 
-      setCategories(nextCategories);
-      setMonthlyBudgets(nextBudgets);
-      await Promise.all([
-        storageService.saveCategories(nextCategories),
-        storageService.saveMonthlyBudgets(nextBudgets)
+      try {
+        await storageService.createCategory(
+          category,
+          wsId
+        );
+
+      } catch (error) {
+        alert(
+          'Could not create category: ' + error.message
+        );
+        return false;
+      }
+
+      setCategories(prev => [
+        ...prev,
+        category
       ]);
 
-      const auditEntry = {
+      try {
+        await storageService.saveCycleBudgets(
+          activeCycle,
+          { [name]: budget },
+          wsId
+        );
+
+        setMonthlyBudgets(prev => ({
+          ...prev,
+          [activeCycle]: {
+            ...prev[activeCycle],
+            [name]: budget
+          }
+        }));
+
+      } catch (error) {
+        alert(
+          'Category created, but monthly budget could not be saved: '
+          + error.message
+        );
+      }
+
+      await appendBudgetAudit({
         id: Date.now(),
         expenseId: null,
         action: 'CATEGORY_ADDED',
         userName: currentUser.name,
         userRole: currentUser.role,
         timestamp: new Date().toLocaleString(),
-        changes: [`Added category "${categoryName}" with default budget $${defaultBudget.toFixed(2)}`],
+
+        changes: [
+          `Added category "${name}" with default budget $${budget.toFixed(2)}`
+        ],
+
         reason: 'Category configuration'
-      };
-      const nextLogs = [auditEntry, ...auditLogs];
-      setAuditLogs(nextLogs);
-      await storageService.saveAuditLogs(nextLogs);
+
+      }, wsId);
+
+      return true;
     };
 
+    // DELETE CATEGORY
     const handleDeleteCategory = async (categoryName) => {
-      if (!currentUser || !currentUser.permissions.canEditBudgets || categories.length <= 1) return;
-      const nextCategories = categories.filter((c) => c.name !== categoryName);
-      setCategories(nextCategories);
-      await storageService.saveCategories(nextCategories);
 
-      const auditEntry = {
+      if (
+        !currentUser ||
+        !currentUser.permissions.canEditBudgets ||
+        categories.length <= 1
+      ) {
+        return false;
+      }
+
+      const wsId =
+        currentUser.workspaceId || 'ws_default';
+
+      try {
+        await storageService.deleteCategory(
+          categoryName,
+          wsId
+        );
+
+      } catch (error) {
+        alert(
+          'Could not delete category: ' + error.message
+        );
+        return false;
+      }
+
+      setCategories(prev =>
+        prev.filter(c => c.name !== categoryName)
+      );
+
+      await appendBudgetAudit({
         id: Date.now(),
         expenseId: null,
         action: 'CATEGORY_REMOVED',
         userName: currentUser.name,
         userRole: currentUser.role,
         timestamp: new Date().toLocaleString(),
-        changes: [`Removed category "${categoryName}" from active list`],
+
+        changes: [
+          `Removed category "${categoryName}" from active list`
+        ],
+
         reason: 'Category configuration'
-      };
-      const nextLogs = [auditEntry, ...auditLogs];
-      setAuditLogs(nextLogs);
-      await storageService.saveAuditLogs(nextLogs);
+
+      }, wsId);
+
+      return true;
     };
 
-    const handleUpdateBudget = async (categoryName, newValue) => {
-      if (!currentUser.permissions.canEditBudgets) return;
-      const nextBudgets = {
-        ...monthlyBudgets,
-        [activeCycle]: { ...(monthlyBudgets[activeCycle] || currentCycleBudgets), [categoryName]: Math.max(0, Number(newValue)) }
-      };
-      setMonthlyBudgets(nextBudgets);
-      await storageService.saveMonthlyBudgets(nextBudgets);
+    // UPDATE MONTHLY BUDGET
+    const handleUpdateBudget = async (
+      categoryName,
+      newValue
+    ) => {
+
+      if (
+        !currentUser ||
+        !currentUser.permissions.canEditBudgets
+      ) {
+        return false;
+      }
+
+      const amount = Number(newValue);
+
+      if (!Number.isFinite(amount)) {
+        return false;
+      }
+
+      const limit = Math.max(0, amount);
+
+      const wsId =
+        currentUser.workspaceId || 'ws_default';
+
+      try {
+        await storageService.saveCycleBudgets(
+          activeCycle,
+          { [categoryName]: limit },
+          wsId
+        );
+
+      } catch (error) {
+        alert(
+          'Could not update budget: ' + error.message
+        );
+        return false;
+      }
+
+      setMonthlyBudgets(prev => ({
+        ...prev,
+        [activeCycle]: {
+          ...prev[activeCycle],
+          [categoryName]: limit
+        }
+      }));
+
+      return true;
     };
 
     return {

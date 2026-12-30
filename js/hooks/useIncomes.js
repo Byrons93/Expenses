@@ -12,82 +12,232 @@
     activeCycle,
     setActiveCycle
   }) {
-    const handleAddIncomeSource = async (newSourceName) => {
-      if (!currentUser || !currentUser.permissions.canEditBudgets) return;
-      const nextSources = [...incomeSources, newSourceName];
-      setIncomeSources(nextSources);
-      await storageService.saveIncomeSources(nextSources);
+    const appendIncomeAudit = async (entry, wsId) => {
+      try {
+        await storageService.appendAuditLog(entry, wsId);
 
-      const auditEntry = {
+        setAuditLogs(prev => [
+          entry,
+          ...prev
+        ]);
+
+      } catch (error) {
+        alert(
+          'Income operation succeeded, but audit log failed: '
+          + error.message
+        );
+      }
+    };
+    const handleAddIncomeSource = async (newSourceName) => {
+
+      if (
+        !currentUser ||
+        !currentUser.permissions.canEditBudgets
+      ) {
+        return false;
+      }
+
+      const name = String(newSourceName).trim();
+
+      if (!name || incomeSources.includes(name)) {
+        return false;
+      }
+
+      const wsId =
+        currentUser.workspaceId || 'ws_default';
+
+      try {
+        await storageService.createIncomeSource(
+          name,
+          wsId
+        );
+
+      } catch (error) {
+        alert(
+          'Could not create income source: ' + error.message
+        );
+        return false;
+      }
+
+      setIncomeSources(prev => [
+        ...prev,
+        name
+      ]);
+
+      await appendIncomeAudit({
         id: Date.now(),
         expenseId: null,
         action: 'INCOME_TYPE_ADDED',
         userName: currentUser.name,
         userRole: currentUser.role,
         timestamp: new Date().toLocaleString(),
-        changes: [`Added income type "${newSourceName}"`],
+
+        changes: [
+          `Added income type "${name}"`
+        ],
+
         reason: 'Income types configuration'
-      };
-      const nextLogs = [auditEntry, ...auditLogs];
-      setAuditLogs(nextLogs);
-      await storageService.saveAuditLogs(nextLogs);
+
+      }, wsId);
+
+      return true;
     };
 
-    const handleRenameIncomeSource = async (oldName, newName) => {
-      if (!currentUser || !currentUser.permissions.canEditBudgets) return;
-      const nextSources = incomeSources.map((s) => (s === oldName ? newName : s));
-      const nextIncomes = incomes.map((inc) =>
-        inc.source === oldName ? { ...inc, source: newName } : inc
+    const handleRenameIncomeSource = async (
+      oldName,
+      newName
+    ) => {
+
+      if (
+        !currentUser ||
+        !currentUser.permissions.canEditBudgets
+      ) {
+        return false;
+      }
+
+      const name = String(newName).trim();
+
+      if (
+        !name ||
+        !incomeSources.includes(oldName) ||
+        incomeSources.includes(name)
+      ) {
+        return false;
+      }
+
+      const wsId =
+        currentUser.workspaceId || 'ws_default';
+
+      try {
+        await storageService.renameIncomeSource(
+          oldName,
+          name,
+          wsId
+        );
+
+      } catch (error) {
+        alert(
+          'Could not rename income source: ' + error.message
+        );
+        return false;
+      }
+
+      setIncomeSources(prev =>
+        prev.map(source =>
+          source === oldName
+            ? name
+            : source
+        )
       );
 
-      setIncomeSources(nextSources);
-      setIncomes(nextIncomes);
+      setIncomes(prev =>
+        prev.map(inc =>
+          inc.source === oldName
+            ? { ...inc, source: name }
+            : inc
+        )
+      );
 
-      const auditEntry = {
+      await appendIncomeAudit({
         id: Date.now(),
         expenseId: null,
         action: 'INCOME_TYPE_RENAMED',
         userName: currentUser.name,
         userRole: currentUser.role,
         timestamp: new Date().toLocaleString(),
-        changes: [`Renamed income type "${oldName}" -> "${newName}"`],
-        reason: 'Income types configuration'
-      };
-      const nextLogs = [auditEntry, ...auditLogs];
-      setAuditLogs(nextLogs);
 
-      await Promise.all([
-        storageService.saveIncomeSources(nextSources),
-        storageService.saveIncomes(nextIncomes),
-        storageService.saveAuditLogs(nextLogs)
-      ]);
+        changes: [
+          `Renamed income type "${oldName}" -> "${name}"`
+        ],
+
+        reason: 'Income types configuration'
+
+      }, wsId);
+
+      return true;
     };
 
     const handleDeleteIncomeSource = async (sourceName) => {
-      if (!currentUser || !currentUser.permissions.canEditBudgets || incomeSources.length <= 1) return;
-      const nextSources = incomeSources.filter((s) => s !== sourceName);
-      setIncomeSources(nextSources);
-      await storageService.saveIncomeSources(nextSources);
 
-      const auditEntry = {
+      if (
+        !currentUser ||
+        !currentUser.permissions.canEditBudgets ||
+        incomeSources.length <= 1 ||
+        !incomeSources.includes(sourceName)
+      ) {
+        return false;
+      }
+
+      const wsId =
+        currentUser.workspaceId || 'ws_default';
+
+      try {
+        await storageService.deleteIncomeSource(
+          sourceName,
+          wsId
+        );
+
+      } catch (error) {
+        alert(
+          'Could not delete income source: ' + error.message
+        );
+        return false;
+      }
+
+      setIncomeSources(prev =>
+        prev.filter(source => source !== sourceName)
+      );
+
+      await appendIncomeAudit({
         id: Date.now(),
         expenseId: null,
         action: 'INCOME_TYPE_REMOVED',
         userName: currentUser.name,
         userRole: currentUser.role,
         timestamp: new Date().toLocaleString(),
-        changes: [`Removed income type "${sourceName}"`],
+
+        changes: [
+          `Removed income type "${sourceName}"`
+        ],
+
         reason: 'Income types configuration'
-      };
-      const nextLogs = [auditEntry, ...auditLogs];
-      setAuditLogs(nextLogs);
-      await storageService.saveAuditLogs(nextLogs);
+
+      }, wsId);
+
+      return true;
     };
 
     const handleAddIncome = async (newIncome) => {
-      const nextIncomes = [newIncome, ...incomes];
-      setIncomes(nextIncomes);
-      await storageService.saveIncomes(nextIncomes);
+
+      if (!currentUser || !currentUser.permissions.canCreate) {
+        return false;
+      }
+
+      const wsId = currentUser.workspaceId || 'ws_default';
+
+      try {
+        await storageService.createIncome(
+          newIncome,
+          wsId
+        );
+
+      } catch (error) {
+        alert('Could not save income: ' + error.message);
+        return false;
+      }
+
+      setIncomes(prev => [
+        newIncome,
+        ...prev
+      ]);
+
+      if (newIncome.date && newIncome.date.length >= 7) {
+        const incMonth = newIncome.date.slice(0, 7);
+
+        if (incMonth !== activeCycle) {
+          setActiveCycle(incMonth);
+        }
+      }
 
       const auditEntry = {
         id: Date.now(),
@@ -96,28 +246,47 @@
         userName: currentUser.name,
         userRole: currentUser.role,
         timestamp: new Date().toLocaleString(),
-        changes: [`Recorded income "${newIncome.description}" (+$${newIncome.amount.toFixed(2)} - ${newIncome.source})`],
+
+        changes: [
+          `Recorded income "${newIncome.description}" (+$${newIncome.amount.toFixed(2)} - ${newIncome.source})`
+        ],
+
         reason: 'Cash inflow recorded'
       };
-      const nextLogs = [auditEntry, ...auditLogs];
-      setAuditLogs(nextLogs);
-      await storageService.saveAuditLogs(nextLogs);
 
-      if (newIncome.date && newIncome.date.length >= 7) {
-        const incMonth = newIncome.date.slice(0, 7);
-        if (incMonth !== activeCycle) setActiveCycle(incMonth);
-      }
+      await appendIncomeAudit(auditEntry, wsId);
+
+      return true;
     };
 
     const handleDeleteIncome = async (incomeToDelete) => {
+
       if (!currentUser || !currentUser.permissions.canDelete) {
-        alert('Access Denied: You do not have permission to delete records.');
-        return;
+        alert(
+          'Access Denied: You do not have permission to delete records.'
+        );
+
+        return false;
       }
 
-      const nextIncomes = incomes.filter((item) => item.id !== incomeToDelete.id);
-      setIncomes(nextIncomes);
-      await storageService.saveIncomes(nextIncomes);
+      const wsId = currentUser.workspaceId || 'ws_default';
+
+      try {
+        await storageService.deleteIncome(
+          incomeToDelete.id,
+          wsId
+        );
+
+      } catch (error) {
+        alert('Could not delete income: ' + error.message);
+        return false;
+      }
+
+      setIncomes(prev =>
+        prev.filter(item =>
+          item.id !== incomeToDelete.id
+        )
+      );
 
       const auditEntry = {
         id: Date.now(),
@@ -126,12 +295,17 @@
         userName: currentUser.name,
         userRole: currentUser.role,
         timestamp: new Date().toLocaleString(),
-        changes: [`Removed income "${incomeToDelete.description}" ($${incomeToDelete.amount.toFixed(2)} - ${incomeToDelete.source})`],
+
+        changes: [
+          `Removed income "${incomeToDelete.description}" ($${incomeToDelete.amount.toFixed(2)} - ${incomeToDelete.source})`
+        ],
+
         reason: `Deleted by ${currentUser.name}`
       };
-      const nextLogs = [auditEntry, ...auditLogs];
-      setAuditLogs(nextLogs);
-      await storageService.saveAuditLogs(nextLogs);
+
+      await appendIncomeAudit(auditEntry, wsId);
+
+      return true;
     };
 
     return {

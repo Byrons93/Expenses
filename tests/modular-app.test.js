@@ -1,4 +1,3 @@
-
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -236,11 +235,11 @@ function setup(session = admin, loadData = initial) {
       getElementById: () => ({}),
 
       documentElement: {
-        setAttribute() {}
+        setAttribute() { }
       }
     },
 
-    alert: () => {}
+    alert: () => { }
   });
 
   for (
@@ -441,7 +440,6 @@ test(
       app.props('KpiCards').totalSpent,
       20
     );
-
     await app.props('IncomeSection').onAddIncome({
       ...income,
       id: 11,
@@ -458,6 +456,33 @@ test(
       id: 11,
       amount: 25
     });
+
+    assert.equal(
+      app.props('KpiCards').totalIncome,
+      100
+    );
+
+    assert.deepEqual(
+      app.calls.filter(([key]) =>
+        ['createIncome', 'deleteIncome'].includes(key)
+      ).map(([key]) => key),
+
+      ['createIncome', 'deleteIncome']
+    );
+
+    assert.ok(
+      !app.calls.some(([key]) =>
+        key === 'saveIncomes'
+      )
+    );
+
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'appendAuditLog'
+      ).length,
+      4
+    );
+
 
     await app.props('IncomeSection')
       .onAddIncomeSource('Bonus');
@@ -479,26 +504,50 @@ test(
     );
 
     assert.deepEqual(
-  app.calls.filter(([key]) =>
-    ['createExpense', 'updateExpense', 'deleteExpense']
-      .includes(key)
-  ).map(([key]) => key),
+      app.calls.filter(([key]) =>
+        ['createExpense', 'updateExpense', 'deleteExpense']
+          .includes(key)
+      ).map(([key]) => key),
 
-  ['createExpense', 'updateExpense', 'deleteExpense']
-);
+      ['createExpense', 'updateExpense', 'deleteExpense']
+    );
 
-assert.equal(
-  app.calls.filter(([key]) =>
-    key === 'appendAuditLog'
-  ).length,
-  2
-);
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'appendAuditLog'
+      ).length,
+      7
+    );
+    assert.deepEqual(
+      app.calls.filter(([key]) =>
+        [
+          'createIncomeSource',
+          'renameIncomeSource',
+          'deleteIncomeSource'
+        ].includes(key)
+      ).map(([key]) => key),
 
-assert.ok(
-  !app.calls.some(([key]) =>
-    key === 'saveExpenses'
-  )
-);
+      [
+        'createIncomeSource',
+        'renameIncomeSource',
+        'deleteIncomeSource'
+      ]
+    );
+
+    assert.ok(
+      !app.calls.some(([key]) =>
+        [
+          'saveIncomes',
+          'saveIncomeSources',
+          'saveAuditLogs'
+        ].includes(key)
+      )
+    );
+    assert.ok(
+      !app.calls.some(([key]) =>
+        key === 'saveExpenses'
+      )
+    );
 
   }
 );
@@ -546,12 +595,12 @@ test(
     await modal().onDeleteTemplate(9);
 
     assert.equal(
-      modal().onApplyToActiveCycle('2026-12'),
+      await modal().onApplyToActiveCycle('2026-12'),
       1
     );
 
     assert.equal(
-      modal().onApplyToActiveCycle('2026-12'),
+      await modal().onApplyToActiveCycle('2026-12'),
       0
     );
 
@@ -578,7 +627,94 @@ test(
       app.props('KpiCards').totalSpent,
       70
     );
+    assert.deepEqual(
+      app.calls.filter(([key]) =>
+        [
+          'createRecurringTemplate',
+          'setRecurringTemplateActive',
+          'deleteRecurringTemplate'
+        ].includes(key)
+      ).map(([key]) => key),
 
+      [
+        'createRecurringTemplate',
+        'setRecurringTemplateActive',
+        'deleteRecurringTemplate'
+      ]
+    );
+
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'createExpenses'
+      ).length,
+      2
+    );
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'saveCycleBudgets'
+      ).length,
+      3
+    );
+
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'createCategory'
+      ).length,
+      1
+    );
+
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'deleteCategory'
+      ).length,
+      1
+    );
+
+    assert.ok(
+      !app.calls.some(([key]) =>
+        [
+          'saveCategories',
+          'saveMonthlyBudgets'
+        ].includes(key)
+      )
+    );
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'saveCycleBudgets'
+      ).length,
+      3
+    );
+
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'createCategory'
+      ).length,
+      1
+    );
+
+    assert.equal(
+      app.calls.filter(([key]) =>
+        key === 'deleteCategory'
+      ).length,
+      1
+    );
+
+    assert.ok(
+      !app.calls.some(([key]) =>
+        [
+          'saveCategories',
+          'saveMonthlyBudgets'
+        ].includes(key)
+      )
+    );
+    assert.ok(
+      !app.calls.some(([key]) =>
+        [
+          'saveExpenses',
+          'saveRecurringTemplates'
+        ].includes(key)
+      )
+    );
   }
 );
 
@@ -761,8 +897,37 @@ test(
       ),
       false
     );
+    assert.equal(
+      window.AppConfig.isValidBudgetLimit('0'),
+      true
+    );
 
+    assert.equal(
+      window.AppConfig.isValidBudgetLimit('125.50'),
+      true
+    );
+
+    assert.equal(
+      window.AppConfig.isValidBudgetLimit(''),
+      false
+    );
+
+    assert.equal(
+      window.AppConfig.isValidBudgetLimit('-10'),
+      false
+    );
+
+    assert.equal(
+      window.AppConfig.isValidBudgetLimit('Infinity'),
+      false
+    );
+
+    assert.equal(
+      window.AppConfig.isValidBudgetLimit('12abc'),
+      false
+    );
   }
+
 );
 
 // ==========================================
